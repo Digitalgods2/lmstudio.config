@@ -2,6 +2,7 @@
 import json
 import re
 import subprocess
+import time
 from pathlib import Path
 
 from . import agent
@@ -51,13 +52,20 @@ class SSHTransport:
     def call(self, op, **req):
         request = json.dumps(dict(req, op=op))
         script = "REQUEST = %s\n%s" % (json.dumps(request), AGENT_SOURCE)
-        try:
-            res = subprocess.run(self._cmd(), input=script, capture_output=True, text=True,
-                                 encoding="utf-8", timeout=self.timeout)
-        except FileNotFoundError:
-            raise TransportError("The ssh command isn't installed or isn't on PATH.")
-        except subprocess.TimeoutExpired:
-            raise TransportError("SSH to %s timed out." % self.target)
+        for attempt in (1, 2):
+            try:
+                res = subprocess.run(self._cmd(), input=script, capture_output=True, text=True,
+                                     encoding="utf-8", timeout=self.timeout)
+            except FileNotFoundError:
+                raise TransportError("The ssh command isn't installed or isn't on PATH.")
+            except subprocess.TimeoutExpired:
+                raise TransportError("SSH to %s timed out." % self.target)
+            # Local-network (.local) names sometimes miss on a cold lookup. Nothing ran on the
+            # remote side, so trying once more is safe for every operation.
+            if attempt == 1 and "Could not resolve hostname" in (res.stderr or "") and agent.BEGIN not in res.stdout:
+                time.sleep(1)
+                continue
+            break
         out = res.stdout
         if agent.BEGIN not in out:
             err = (res.stderr or "").strip().splitlines()

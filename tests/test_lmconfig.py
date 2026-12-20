@@ -182,6 +182,17 @@ class MtpSizingTests(unittest.TestCase):
         self.assertEqual(p["mtp_layers"], 1)
 
 
+class SSHRetryTests(unittest.TestCase):
+    def test_retries_once_when_the_host_name_does_not_resolve(self):
+        miss = mock.Mock(stdout="", stderr="ssh: Could not resolve hostname mac.local: Name or service not known")
+        hit = mock.Mock(stdout=agent.BEGIN + json.dumps({"ok": True, "result": {"x": 1}}) + agent.END, stderr="")
+        t = transport.SSHTransport("u@mac.local")
+        with mock.patch.object(transport.subprocess, "run", side_effect=[miss, hit]) as run, \
+                mock.patch.object(transport.time, "sleep"):
+            self.assertEqual(t.call("configs"), {"x": 1})
+        self.assertEqual(run.call_count, 2)
+
+
 class ThemeTests(unittest.TestCase):
     def test_only_known_themes_are_saved(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:

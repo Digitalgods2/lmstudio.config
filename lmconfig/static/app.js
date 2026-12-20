@@ -108,7 +108,9 @@ function memoryBar(v, ctx) {
   for (const [cls, n] of [["m-w", v.weights_bytes], ["m-k", kv], ["m-o", v.overhead_bytes]]) {
     const s = h("span", { class: cls }); s.style.width = Math.min(100, (100 * n) / total) + "%"; bar.append(s);
   }
-  return [bar, h("span", { class: "muted" }, `${gib(v.weights_bytes + kv + v.overhead_bytes)} of ${gib(total)} at full context`)];
+  const key = (cls, name, n) => h("span", {}, h("i", { class: cls }), `${name} ${gib(n)}`);
+  return [bar, h("span", { class: "mem-legend" }, key("m-w", "weights", v.weights_bytes), key("m-k", "KV cache", kv), key("m-o", "runtime", v.overhead_bytes),
+    h("b", {}, `${gib(v.weights_bytes + kv + v.overhead_bytes)} of ${gib(total)} at full context`))];
 }
 
 function variantBlock(row, v) {
