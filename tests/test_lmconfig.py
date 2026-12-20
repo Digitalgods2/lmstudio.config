@@ -442,6 +442,34 @@ class BenchmarkStoreTests(unittest.TestCase):
             self.assertEqual(h.mtp_prefs("t"), {"a.json": {"enabled": False, "reason": "changed mind"}})
 
 
+class MachineIdentityTests(unittest.TestCase):
+    def test_records_from_any_address_end_up_under_the_machine(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            h = app.history
+            h.record("go@mac.local", "apply", [{"rel": "a.json", "model_key": "k", "before": "1", "after": "2"}])
+            h.add_benchmark("go@mac.local", "a.json", "compare", {"x": 1})
+            h.set_mtp("go@mac.local", "a.json", True, "by name")
+            h.set_mtp("go@10.0.0.5", "a.json", False, "by ip")
+            seen = []
+            for target in ("go@10.0.0.5", "go@mac.local"):
+                t = transport.SSHTransport(target)
+                with mock.patch.object(transport.SSHTransport, "call", return_value={"hostname": "Mac.local", "user": "go"}) as call:
+                    seen.append(app._machine(t))
+                    app._machine(t)  # cached: asked once per address
+                    self.assertEqual(call.call_count, 1)
+            self.assertEqual(seen, ["go@mac", "go@mac"])
+            self.assertEqual({s["target"] for s in h.snapshots()}, {"go@mac"})
+            self.assertIn("a.json", h.latest_benchmarks("go@mac", "compare"))
+            self.assertEqual(len(h.mtp_prefs("go@mac")), 1)  # one choice kept, no duplicates
+            self.assertEqual(h.mtp_prefs("go@10.0.0.5"), {})
+
+    def test_local_connection_keeps_its_name(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            self.assertEqual(app._machine(app.transport()), "this computer")
+
+
 class AppRoundTripTests(unittest.TestCase):
     """Apply then restore against a fake LM Studio home, through the App layer."""
 

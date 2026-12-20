@@ -94,6 +94,16 @@ class History:
         return s
 
     # -------------------------------------------------- benchmarks and MTP choices
+    def merge_target(self, alias, machine):
+        """Re-file every record kept under an address (alias) under the machine's own name."""
+        if alias == machine:
+            return
+        with self._conn() as c:
+            c.execute("UPDATE snapshots SET target = ? WHERE target = ?", (machine, alias))
+            c.execute("UPDATE benchmarks SET target = ? WHERE target = ?", (machine, alias))
+            c.execute("UPDATE OR IGNORE mtp_prefs SET target = ? WHERE target = ?", (machine, alias))
+            c.execute("DELETE FROM mtp_prefs WHERE target = ?", (alias,))  # duplicates of choices already moved
+
     def add_benchmark(self, target, rel, kind, result):
         now = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._conn() as c:

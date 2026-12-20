@@ -46,6 +46,7 @@ class App:
         self.lock = threading.Lock()
         self.plan = {}       # rel -> (model_key, load_key, variant)
         self.token = secrets.token_urlsafe(32)
+        self._machines = {}  # SSH target -> machine name, for this session
 
     # -------------------------------------------------- settings
     def settings(self):
@@ -102,12 +103,34 @@ class App:
             out["files"] = {"error": str(e)}
         return out
 
+    def _machine(self, t):
+        """The name history is filed under: the machine itself, not the address used to reach it.
+
+        The same Mac can be reached as user@name.local or user@192.168.x.y; both must find the
+        same backups, benchmarks and choices.
+        """
+        if not isinstance(t, transport.SSHTransport):
+            return t.name
+        with self.lock:
+            known = self._machines.get(t.name)
+        if known:
+            return known
+        me = t.call("whoami")
+        host = (me.get("hostname") or "").split(".")[0].lower()
+        user = t.target.split("@")[0] if "@" in t.target else (me.get("user") or "")
+        machine = ("%s@%s" % (user, host) if user else host) if host else t.name
+        self.history.merge_target(t.name, machine)
+        with self.lock:
+            self._machines[t.name] = machine
+        return machine
+
     def scan(self, _body):
         t = self.transport()
+        tid = self._machine(t)
         probe = t.call("probe")
         if not probe.get("home_exists"):
-            raise RuntimeError("No LM Studio folder found at %s on %s." % (probe["lmstudio_home"], t.name))
-        if not any(s["target"] == t.name for s in self.history.snapshots(limit=1000000)):
+            raise RuntimeError("No LM Studio folder found at %s on %s." % (probe["lmstudio_home"], tid))
+        if not any(s["target"] == tid for s in self.history.snapshots(limit=1000000)):
             self._backup(t, probe["configs"], "Automatic first backup of every per-model config")
         estimates = {}
         for item in optimizer.resolve_library(probe):
@@ -122,10 +145,10 @@ class App:
                             estimates[m["rel"]] = {"per_token": per, "base": a - per * 8192}
                     except transport.TransportError:
                         pass
-        rows = optimizer.plan(probe, self.settings(), estimates, self.history.mtp_prefs(t.name))
-        mtp_runs = self.history.latest_benchmarks(t.name, "mtp")
-        compare_runs = self.history.latest_benchmarks(t.name, "compare")
-        speed_runs = self.history.latest_benchmarks(t.name, "speed")
+        rows = optimizer.plan(probe, self.settings(), estimates, self.history.mtp_prefs(tid))
+        mtp_runs = self.history.latest_benchmarks(tid, "mtp")
+        compare_runs = self.history.latest_benchmarks(tid, "compare")
+        speed_runs = self.history.latest_benchmarks(tid, "speed")
         for row in rows:
             for v in row["variants"]:
                 v["mtp_benchmark"] = mtp_runs.get(v["rel"])
@@ -140,13 +163,13 @@ class App:
                     self.plan[v["rel"]] = (row["model_key"], _load_key(entry, v), v)
         mem = probe["memory"]
         budget, why = optimizer.budget_bytes(mem, self.settings())
-        return {"target": t.name, "host": {k: probe[k] for k in ("os", "machine", "hostname", "downloads_folder", "downloads_mounted")},
+        return {"target": tid, "host": {k: probe[k] for k in ("os", "machine", "hostname", "downloads_folder", "downloads_mounted")},
                 "memory": mem, "budget_bytes": budget, "budget_why": why, "models": rows,
                 "orphan_configs": sorted(set(probe["configs"]) - set(self.plan))}
 
     def _backup(self, t, configs, note):
         rows = [{"rel": rel, "before": text, "after": text} for rel, text in configs.items()]
-        return self.history.record(t.name, "backup", rows, note)
+        return self.history.record(self._machine(t), "backup", rows, note)
 
     def backup(self, _body):
         t = self.transport()
@@ -160,6 +183,7 @@ class App:
         if not chosen:
             raise ValueError("Nothing selected, or the scan is out of date: scan again.")
         t = self.transport()
+        tid = self._machine(t)
         live = t.call("configs")
         stale = [r for r, (_, _, v) in chosen.items() if live.get(r) != v["current_text"]]
         if stale:
@@ -168,7 +192,7 @@ class App:
         if not writes:
             return {"written": [], "message": "Already up to date."}
         rows = [{"rel": r, "model_key": chosen[r][0], "before": live.get(r), "after": txt} for r, txt in writes.items()]
-        sid = self.history.record(t.name, "apply", rows, "Applied optimized settings to %d model(s)" % len(rows))
+        sid = self.history.record(tid, "apply", rows, "Applied optimized settings to %d model(s)" % len(rows))
         after = t.call("write", files=writes)["configs"]
         bad = [r for r, txt in writes.items() if after.get(r) != txt]
         return {"snapshot_id": sid, "written": sorted(writes), "verify_failed": bad}
@@ -178,8 +202,9 @@ class App:
         if not snap:
             raise ValueError("No such snapshot.")
         t = self.transport()
-        if snap["target"] != t.name and not body.get("force"):
-            raise RuntimeError("Snapshot was taken on %s but the app is connected to %s." % (snap["target"], t.name))
+        tid = self._machine(t)
+        if snap["target"] != tid and not body.get("force"):
+            raise RuntimeError("Snapshot was taken on %s but the app is connected to %s." % (snap["target"], tid))
         files = [f for f in snap["files"] if not body.get("rel") or f["rel"] == body["rel"]]
         live = t.call("configs")
         writes = {f["rel"]: f["before"] for f in files if live.get(f["rel"]) != f["before"]}
@@ -187,7 +212,7 @@ class App:
             return {"written": [], "message": "Those files already match the snapshot."}
         rows = [{"rel": r, "model_key": next(f["model_key"] for f in files if f["rel"] == r),
                  "before": live.get(r), "after": txt} for r, txt in writes.items()]
-        sid = self.history.record(t.name, "restore", rows, "Restored to the state before snapshot #%d" % snap["id"])
+        sid = self.history.record(tid, "restore", rows, "Restored to the state before snapshot #%d" % snap["id"])
         after = t.call("write", files=writes)["configs"]
         bad = [r for r, txt in writes.items() if after.get(r) != txt]
         return {"snapshot_id": sid, "written": sorted(writes), "verify_failed": bad}
@@ -219,7 +244,7 @@ class App:
     def benchmark(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
         result = sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant)
-        self.history.add_benchmark(self.transport().name, variant["rel"], "speed", result)
+        self.history.add_benchmark(self._machine(self.transport()), variant["rel"], "speed", result)
         return result
 
     def benchmark_mtp(self, body):
@@ -227,14 +252,16 @@ class App:
         if not variant.get("mtp_supported"):
             raise ValueError("This model has no multi-token-prediction layers.")
         t = self.transport()
+        tid = self._machine(t)
         result = sdk_support.mtp_benchmark(t, self.settings()["lmstudio_url"], load_key)
-        self.history.add_benchmark(t.name, variant["rel"], "mtp", result)
+        self.history.add_benchmark(tid, variant["rel"], "mtp", result)
         return result
 
     def _compare_sides(self, t, variant, live):
         """Pick the 'before' and 'after' config texts for a comparison."""
+        tid = self._machine(t)
         for s in self.history.snapshots(limit=1000000):  # newest first
-            if s["kind"] != "apply" or s["target"] != t.name:
+            if s["kind"] != "apply" or s["target"] != tid:
                 continue
             row = next((f for f in self.history.snapshot(s["id"])["files"] if f["rel"] == variant["rel"]), None)
             if row and row["after"] == live:
@@ -249,10 +276,11 @@ class App:
     def compare(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
         t = self.transport()
+        tid = self._machine(t)
         rel = variant["rel"]
         live = t.call("configs").get(rel)
         before, after, before_label, after_label, apply_id = self._compare_sides(t, variant, live)
-        self.history.record(t.name, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}],
+        self.history.record(tid, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}],
                             "Safety copy before a before/after benchmark of %s" % rel)
         try:
             measured = sdk_support.compare_configs(t, self.settings()["lmstudio_url"], load_key, rel,
@@ -262,7 +290,7 @@ class App:
         result = {"rel": rel, "test_context": 8192, "apply_snapshot_id": apply_id, "restored": restored,
                   "before": dict(measured["before"], label=before_label, **optimizer.config_facts(before, variant)),
                   "after": dict(measured["after"], label=after_label, **optimizer.config_facts(after, variant))}
-        self.history.add_benchmark(t.name, rel, "compare", result)
+        self.history.add_benchmark(tid, rel, "compare", result)
         return result
 
     def set_mtp(self, body):
@@ -270,11 +298,12 @@ class App:
         if not variant.get("mtp_supported"):
             raise ValueError("This model has no multi-token-prediction layers.")
         t = self.transport()
+        tid = self._machine(t)
         enabled = body.get("enabled") is True
-        measured = self.history.latest_benchmarks(t.name, "mtp").get(variant["rel"])
+        measured = self.history.latest_benchmarks(tid, "mtp").get(variant["rel"])
         reason = ("Draft MTP %s. Measured %s: %s" % ("on" if enabled else "off", measured["measured_at"], measured["explanation"])
                   if measured else "Draft MTP %s (chosen without a benchmark)" % ("on" if enabled else "off"))
-        self.history.set_mtp(t.name, variant["rel"], enabled, reason)
+        self.history.set_mtp(tid, variant["rel"], enabled, reason)
         return {"rel": variant["rel"], "enabled": enabled, "reason": reason}
 
 

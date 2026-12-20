@@ -417,7 +417,12 @@ def unload(req):
     return {"unloaded": code == 0, "message": lines[-1] if lines else ""}
 
 
-OPS = {"probe": probe, "write": write, "estimate": estimate, "configs": lambda _req: read_configs(),
+def whoami(_req):
+    import getpass
+    return {"hostname": platform.node(), "user": getpass.getuser()}
+
+
+OPS = {"whoami": whoami, "probe": probe, "write": write, "estimate": estimate, "configs": lambda _req: read_configs(),
        "load": load, "unload": unload}
 
 
