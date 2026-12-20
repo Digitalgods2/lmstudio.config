@@ -167,6 +167,35 @@ class MtpSizingTests(unittest.TestCase):
         p = optimizer.propose(self.model, self.entry, None, MEM_64, {}, estimate=self.est, mtp={"enabled": False})
         self.assertIs({c["key"]: c["new"] for c in p["changes"]}[optimizer.K_MTP], False)
 
+    def _file(self, mtp=None, q8=False, ctx=1048576):
+        fields = [{"key": optimizer.K_CTX, "value": ctx}]
+        if q8:
+            fields += [{"key": k, "value": {"checked": True, "value": "q8_0"}} for k in (optimizer.K_KQ, optimizer.K_VQ)]
+        if mtp is not None:
+            fields.append({"key": optimizer.K_MTP, "value": mtp})
+        return json.dumps({"preset": "", "operation": {"fields": []}, "load": {"fields": fields}})
+
+    def test_mtp_already_on_in_the_file_is_costed_without_a_saved_choice(self):
+        p = optimizer.propose(self.model, self.entry, self._file(mtp=True, q8=True), MEM_64, {}, estimate=self.est)
+        self.assertAlmostEqual(p["kv_per_token"], 20884 * 11 / 10)
+        self.assertTrue(p["kv_quantized"])
+        self.assertEqual(p["changes"], [])  # the file already matches
+
+    def test_never_removes_an_existing_8bit_cache_and_shrinks_context(self):
+        p = optimizer.propose(self.model, self.entry, self._file(mtp=True, q8=True), MEM_64, {"kv_quant_gguf": "never"}, estimate=self.est)
+        changes = {c["key"]: c for c in p["changes"]}
+        for k in (optimizer.K_KQ, optimizer.K_VQ):
+            self.assertIsNone(changes[k]["new"])
+            self.assertIn("Never", changes[k]["reason"])
+        self.assertEqual(p["proposed_context"], 786432)
+        self.assertNotIn(optimizer.K_KQ, p["proposed_text"])
+        self.assertIn(optimizer.K_MTP, p["proposed_text"])  # MTP stays on
+
+    def test_auto_drops_8bit_cache_when_16bit_already_fits(self):
+        p = optimizer.propose(self.model, self.entry, self._file(q8=True), MEM_64, {}, estimate=self.est)
+        self.assertFalse(p["kv_quantized"])
+        self.assertIn("fits without quantizing", {c["key"]: c for c in p["changes"]}[optimizer.K_KQ]["reason"])
+
     def test_models_without_mtp_layers_ignore_the_choice(self):
         meta = dict(QWEN4_LIKE)
         del meta["x.nextn_predict_layers"]

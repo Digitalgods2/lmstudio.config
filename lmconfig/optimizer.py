@@ -199,6 +199,11 @@ def _set_field(cfg, section, key, value):
     fields.append({"key": key, "value": value})
 
 
+def _del_field(cfg, section, key):
+    fields = cfg.get(section, {}).get("fields", [])
+    cfg.get(section, {})["fields"] = [f for f in fields if f["key"] != key] if fields else fields
+
+
 def sampling_defaults(model):
     """Vendor sampling defaults for models LM Studio has no hub defaults for."""
     meta = model.get("gguf") or {}
@@ -244,7 +249,9 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
         weights_eff, per_token, fixed = weights, None, 0
         warnings.append("Couldn't read this model's architecture; context left unchanged.")
     mtp_supported = bool(prof and prof.get("mtp_layers") is not None)
-    mtp_on = bool(mtp and mtp.get("enabled") and mtp_supported)
+    # MTP is on if the user chose it here, or (with no choice recorded) if the file already turns it on.
+    mtp_wanted = mtp.get("enabled") if mtp is not None else bool(load_now.get(K_MTP))
+    mtp_on = bool(mtp_wanted and mtp_supported)
     per_token_base, mtp_extra = per_token, 0
     if per_token and prof and prof.get("mtp_layers"):
         if source == "LM Studio estimate":
@@ -292,13 +299,21 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
     # flash attention is "auto" (on for Apple/CUDA GPUs and whenever the V cache is
     # quantized) and full offload is chosen automatically when the model fits.
     if fmt == "gguf":
-        if quant:
-            for k in (K_KQ, K_VQ):
+        for k in (K_KQ, K_VQ):
+            if quant:
                 _set_field(new, "load", k, {"checked": True, "value": "q8_0"})
                 reasons[k] = "8-bit KV cache (near-lossless) to reach the longer context within budget"
+            elif per_token and budget:
+                _del_field(new, "load", k)  # back to LM Studio's 16-bit default
+                reasons[k] = ("16-bit KV cache: KV-cache quantization is set to Never" if not quant_ok
+                              else "16-bit KV cache: the context fits without quantizing")
     elif quant:
         _set_field(new, "load", K_MLXQ, {"enabled": True, "bits": 8, "groupSize": 64, "quantizedStart": 5000})
         reasons[K_MLXQ] = "8-bit KV cache past 5k tokens to reach the longer context within budget"
+    elif per_token and budget:
+        _del_field(new, "load", K_MLXQ)
+        reasons[K_MLXQ] = ("16-bit KV cache: KV-cache quantization is set to Never" if not quant_ok
+                           else "16-bit KV cache: the context fits without quantizing")
 
     if mtp is not None and mtp_supported:
         _set_field(new, "load", K_MTP, mtp_on)
@@ -319,6 +334,10 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
         for k, v in after.items():
             if before.get(k) != v:
                 changes.append({"section": section, "key": k, "old": before.get(k), "new": v,
+                                "reason": reasons.get(k, "")})
+        for k in before:
+            if k not in after:  # removed: LM Studio falls back to its default
+                changes.append({"section": section, "key": k, "old": before[k], "new": None,
                                 "reason": reasons.get(k, "")})
     return {
         "rel": config_rel(model), "format": fmt, "weights_bytes": weights_eff,
