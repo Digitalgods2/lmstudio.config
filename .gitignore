@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+lmconfig.db
+lmconfig.db-*
+settings.json
