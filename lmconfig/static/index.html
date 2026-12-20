@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="__LMCONFIG_THEME__">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,6 +17,13 @@
     <button data-tab="history" title="Every backup, apply and restore, with one-click undo.">History</button>
   </nav>
   <span id="status" class="muted"></span>
+  <select id="theme" aria-label="Theme" title="Color theme for this app. Your choice is remembered.">
+    <option value="system" title="Follow your computer's light or dark setting.">System</option>
+    <option value="light" title="Light background with dark text.">Light</option>
+    <option value="dark" title="Near-black background with light text.">Dark</option>
+    <option value="charcoal" title="Soft charcoal gray, easier on the eyes than pure dark.">Charcoal</option>
+    <option value="midnight" title="Deep navy blue background.">Midnight</option>
+  </select>
 </header>
 
 <main>

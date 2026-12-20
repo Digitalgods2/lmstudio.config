@@ -182,6 +182,18 @@ class MtpSizingTests(unittest.TestCase):
         self.assertEqual(p["mtp_layers"], 1)
 
 
+class ThemeTests(unittest.TestCase):
+    def test_only_known_themes_are_saved(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            app.save_settings({"theme": "charcoal"})
+            self.assertEqual(app.settings()["theme"], "charcoal")
+            for bad in ("neon", '"><script>alert(1)</script>'):
+                with self.assertRaises(ValueError):
+                    app.save_settings({"theme": bad})
+            self.assertEqual(app.settings()["theme"], "charcoal")
+
+
 class StableNameTests(unittest.TestCase):
     def test_prefers_current_ssh_host_then_mdns_name_then_ip(self):
         table = {"mac.local": "10.0.0.5", "known-alias": "10.0.0.5", "Mac": "10.0.0.9"}

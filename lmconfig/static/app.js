@@ -442,3 +442,12 @@ async function restore(btn, s, rel) {
 }
 
 refreshSdk().catch(() => {});
+
+// ---------------------------------------------------------------- theme
+const themeSelect = $("#theme");
+themeSelect.value = document.documentElement.dataset.theme || "system";
+themeSelect.addEventListener("change", async () => {
+  document.documentElement.dataset.theme = themeSelect.value;
+  try { await api("/api/settings", { theme: themeSelect.value }); }
+  catch (e) { status("Couldn't save the theme: " + e.message, "bad-text"); }
+});

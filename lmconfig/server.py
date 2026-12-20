@@ -31,7 +31,9 @@ DEFAULT_SETTINGS = dict(optimizer.DEFAULT_SETTINGS, **{
     "ssh_identity": "",         # optional path to a private key file (the key itself is never read)
     "remote_python": "python3",
     "discovery_ports": "1234",
+    "theme": "system",
 })
+THEMES = ("system", "light", "dark", "charcoal", "midnight")
 SETTING_TYPES = {"memory_budget_percent": float, "memory_budget_gb": float, "context_cap": int}
 
 
@@ -65,6 +67,8 @@ class App:
             elif isinstance(v, str):
                 v = v.strip()
             s[k] = v
+        if s["theme"] not in THEMES:
+            raise ValueError("theme must be one of: " + ", ".join(THEMES))
         if s["access"] not in ("local", "ssh"):
             raise ValueError("access must be local or ssh")
         if s["access"] == "ssh":
@@ -342,6 +346,8 @@ def make_handler(app, port):
                 data = (APP_DIR / "static" / name).read_bytes()
                 if name == "index.html":
                     data = data.replace(b"__LMCONFIG_TOKEN__", app.token.encode())
+                    theme = app.settings().get("theme")
+                    data = data.replace(b"__LMCONFIG_THEME__", (theme if theme in THEMES else "system").encode())
                 return self._send(200, data, ctype)
             route = GET_ROUTES.get(u.path)
             if not route:

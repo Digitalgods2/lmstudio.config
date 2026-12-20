@@ -1,5 +1,15 @@
-:root { --bg:#f7f7f8; --card:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e3e3e6; --accent:#2f6feb; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e; }
-@media (prefers-color-scheme: dark) { :root { --bg:#16171a; --card:#1f2024; --ink:#ececf0; --muted:#9a9aa3; --line:#33343a; --accent:#5b8ff9; --good:#3fb950; --warn:#d29922; --bad:#f85149; } }
+/* Themes. "system" follows the OS; the others are fixed. Chart colors (--v-*) are a one-hue
+   before/after pair checked for contrast against each theme's card surface. */
+:root { color-scheme:light; --bg:#f7f7f8; --card:#fff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e3e3e6; --accent:#2f6feb; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e;
+  --v-before:#84b9f3; --v-after:#2370cd; --v-track:#e7e7e7; --v-link:#c2c2c2; }
+@media (prefers-color-scheme: dark) { :root[data-theme="system"] { color-scheme:dark; --bg:#16171a; --card:#1f2024; --ink:#ececf0; --muted:#9a9aa3; --line:#33343a; --accent:#5b8ff9; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  --v-before:#1757ac; --v-after:#6aabf1; --v-track:#303030; --v-link:#474747; } }
+:root[data-theme="dark"] { color-scheme:dark; --bg:#16171a; --card:#1f2024; --ink:#ececf0; --muted:#9a9aa3; --line:#33343a; --accent:#5b8ff9; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  --v-before:#1757ac; --v-after:#6aabf1; --v-track:#303030; --v-link:#474747; }
+:root[data-theme="charcoal"] { color-scheme:dark; --bg:#2a2b2e; --card:#333438; --ink:#e8e8ea; --muted:#a6a6ac; --line:#4a4b50; --accent:#4f86f7; --good:#4cc76a; --warn:#e0a933; --bad:#ff6b6b;
+  --v-before:#2370cd; --v-after:#84b9f3; --v-track:#45464b; --v-link:#6a6b70; }
+:root[data-theme="midnight"] { color-scheme:dark; --bg:#0e1524; --card:#152036; --ink:#e6ecf5; --muted:#93a1b8; --line:#26344f; --accent:#3f7fe8; --good:#3fcf8e; --warn:#e3b341; --bad:#ff6b78;
+  --v-before:#2370cd; --v-after:#84b9f3; --v-track:#24324c; --v-link:#3d4d6b; }
 * { box-sizing: border-box; }
 body { margin:0; font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--ink); }
 header { display:flex; gap:24px; align-items:center; padding:12px 24px; border-bottom:1px solid var(--line); background:var(--card); position:sticky; top:0; z-index:1; }
@@ -39,8 +49,7 @@ dialog pre { max-height:70vh; overflow:auto; white-space:pre-wrap; }
 .compare { margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
 .compare p { margin:6px 0; }
 /* before/after dumbbell: one blue hue, two shades (validated ordinal pair for light and dark cards) */
-.viz { --v-before:#84b9f3; --v-after:#2370cd; --v-track:#e7e7e7; --v-link:#c2c2c2; margin:8px 0; }
-@media (prefers-color-scheme: dark) { .viz { --v-before:#1757ac; --v-after:#6aabf1; --v-track:#303030; --v-link:#474747; } }
+.viz { margin:8px 0; }
 .viz-legend { display:flex; gap:18px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin-bottom:4px; }
 .viz-legend .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
 .dot.before { background:var(--v-before); } .dot.after { background:var(--v-after); }
@@ -56,3 +65,4 @@ dialog pre { max-height:70vh; overflow:auto; white-space:pre-wrap; }
 .viz-tip { position:absolute; z-index:10; pointer-events:none; white-space:pre-line; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.15); display:none; }
 .viz-tip.on { display:block; }
 @media (max-width:760px) { .viz-row { grid-template-columns:1fr; } }
+#theme { display:inline-block; width:auto; margin:0 0 0 auto; padding:4px 8px; background:var(--card); }

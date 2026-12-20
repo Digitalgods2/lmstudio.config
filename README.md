@@ -179,6 +179,7 @@ For example, on an M5 Pro Mac mini, a Qwen 4 35B-A3B GGUF ran 8% faster with MTP
 | Context cap | 0 (model maximum) | Upper limit for every model, for example 131072. |
 | GGUF KV quantization | Auto | 8-bit K/V cache only when it allows a longer context. |
 | MLX KV quantization | Never | Same, for MLX models (experimental in LM Studio). |
+| Theme | System | Picker in the top-right corner: System (follows your OS), Light, Dark, Charcoal or Midnight. Remembered between runs. |
 
 ## Security
 
