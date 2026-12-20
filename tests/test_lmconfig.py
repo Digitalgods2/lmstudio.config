@@ -1,0 +1,318 @@
+import json
+import os
+import struct
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+from lmconfig import agent, optimizer, server, transport
+from lmconfig.db import History
+
+GIB = 1024 ** 3
+MEM_64 = {"total_bytes": 64 * GIB, "unified": True}
+
+
+def mlx_model(rel, size, **arch):
+    return {"rel": rel, "format": "safetensors", "size_bytes": size, "arch": arch}
+
+
+class KvProfileTests(unittest.TestCase):
+    def test_full_attention_model(self):
+        p = optimizer.kv_profile_mlx({"num_hidden_layers": 32, "num_attention_heads": 32,
+                                      "num_key_value_heads": 8, "head_dim": 128})
+        self.assertEqual(p["per_token"], 32 * 8 * 128 * 4)
+        self.assertEqual(p["fixed"], 0)
+
+    def test_hybrid_sliding_window_only_counts_full_layers(self):
+        types = ["sliding_attention"] * 39 + ["full_attention"] * 13
+        p = optimizer.kv_profile_mlx({"num_hidden_layers": 52, "num_attention_heads": 32,
+                                      "num_key_value_heads": 2, "head_dim": 128,
+                                      "sliding_window": 2048, "layer_types": types})
+        self.assertEqual(p["per_token"], 13 * 2 * 128 * 4)          # 13 KiB/token
+        self.assertEqual(p["fixed"], 39 * 2048 * 2 * 128 * 4)
+
+    def test_linear_attention_layers_do_not_grow(self):
+        types = ["linear_attention"] * 48 + ["full_attention"] * 16
+        p = optimizer.kv_profile_mlx({"num_hidden_layers": 64, "num_attention_heads": 24,
+                                      "num_key_value_heads": 4, "head_dim": 256, "layer_types": types})
+        self.assertEqual(p["per_token"], 16 * 4 * 256 * 4)
+
+    def test_gguf_recurrent_layers_and_mtp_layer(self):
+        rec = ([True, True, True, False] * 10) + [False]
+        meta = {"general.architecture": "x", "x.block_count": 41, "x.attention.head_count": 16,
+                "x.attention.head_count_kv": 2, "x.attention.key_length": 256,
+                "x.attention.value_length": 256, "x.nextn_predict_layers": 1,
+                "x.attention.recurrent_layers": rec}
+        p = optimizer.kv_profile_gguf(meta)
+        # Matches LM Studio's own estimator for this layout (~20.9 KB/token measured).
+        self.assertEqual(p["per_token"], 10 * 2 * 512 * 2)
+
+
+class ProposalTests(unittest.TestCase):
+    def setUp(self):
+        self.model = mlx_model("pub/Big-MLX-8bit", int(27.5 * GIB), num_hidden_layers=64,
+                               num_attention_heads=24, num_key_value_heads=4, head_dim=256,
+                               layer_types=["linear_attention"] * 48 + ["full_attention"] * 16,
+                               max_position_embeddings=262144)
+        self.entry = {"maxContextLength": 262144}
+
+    def test_context_fits_budget_and_lands_on_ladder(self):
+        p = optimizer.propose(self.model, self.entry, None, MEM_64, {})
+        budget = 0.70 * 64 * GIB
+        used = p["weights_bytes"] + p["overhead_bytes"] + p["proposed_context"] * p["kv_per_token"]
+        self.assertLessEqual(used, budget)
+        self.assertIn(p["proposed_context"], optimizer.CONTEXT_LADDER)
+        self.assertEqual(p["proposed_context"], 196608)
+
+    def test_small_model_gets_model_maximum(self):
+        m = dict(self.model, size_bytes=6 * GIB)
+        p = optimizer.propose(m, self.entry, None, MEM_64, {})
+        self.assertEqual(p["proposed_context"], 262144)
+
+    def test_context_cap_setting(self):
+        m = dict(self.model, size_bytes=6 * GIB)
+        p = optimizer.propose(m, self.entry, None, MEM_64, {"context_cap": 65536})
+        self.assertEqual(p["proposed_context"], 65536)
+
+    def test_existing_user_fields_are_preserved(self):
+        current = {"preset": "", "operation": {"fields": [{"key": "llm.prediction.systemPrompt", "value": "hi"}]},
+                   "load": {"fields": [{"key": "llm.load.contextLength", "value": 4096},
+                                       {"key": "llm.load.seed", "value": {"checked": True, "value": 7}}]}}
+        p = optimizer.propose(self.model, self.entry, json.dumps(current), MEM_64, {})
+        new = json.loads(p["proposed_text"])
+        load = {f["key"]: f["value"] for f in new["load"]["fields"]}
+        self.assertEqual(load["llm.load.seed"], {"checked": True, "value": 7})
+        self.assertEqual(new["operation"]["fields"][0]["value"], "hi")
+        self.assertEqual([c["key"] for c in p["changes"]], ["llm.load.contextLength"])
+
+    def test_already_optimal_means_no_changes(self):
+        first = optimizer.propose(self.model, self.entry, None, MEM_64, {})
+        again = optimizer.propose(self.model, self.entry, first["proposed_text"], MEM_64, {})
+        self.assertEqual(again["changes"], [])
+
+    def test_gguf_quantizes_kv_only_when_it_buys_context(self):
+        meta = {"general.architecture": "x", "x.block_count": 40, "x.attention.head_count": 32,
+                "x.attention.head_count_kv": 8, "x.attention.key_length": 128, "x.context_length": 1048576}
+        gg = {"rel": "p/r/m.gguf", "format": "gguf", "size_bytes": 20 * GIB, "gguf": meta}
+        p = optimizer.propose(gg, {"maxContextLength": 1048576}, None, MEM_64, {})
+        self.assertTrue(p["kv_quantized"])
+        keys = {c["key"]: c["new"] for c in p["changes"]}
+        self.assertEqual(keys["llm.load.llama.kCacheQuantizationType"], {"checked": True, "value": "q8_0"})
+        never = optimizer.propose(gg, {"maxContextLength": 1048576}, None, MEM_64, {"kv_quant_gguf": "never"})
+        self.assertFalse(never["kv_quantized"])
+        self.assertLess(never["proposed_context"], p["proposed_context"])
+
+    def test_gguf_vendor_sampling_added_only_when_missing(self):
+        meta = {"general.architecture": "x", "x.block_count": 4, "x.attention.head_count": 4,
+                "x.attention.head_count_kv": 1, "x.attention.key_length": 64, "x.context_length": 8192,
+                "general.sampling.temp": 0.7}
+        gg = {"rel": "p/r/m.gguf", "format": "gguf", "size_bytes": GIB, "gguf": meta}
+        p = optimizer.propose(gg, {}, None, MEM_64, {})
+        self.assertIn("llm.prediction.temperature", [c["key"] for c in p["changes"]])
+        hub = optimizer.propose(gg, {}, None, MEM_64, {}, is_hub=True)
+        self.assertNotIn("llm.prediction.temperature", [c["key"] for c in hub["changes"]])
+
+    def test_lm_studio_estimate_is_preferred(self):
+        est = {"base": 22 * GIB, "per_token": 20480}
+        gg = {"rel": "p/r/m.gguf", "format": "gguf", "size_bytes": 36 * GIB,
+              "gguf": {"general.architecture": "x", "x.block_count": 1}}
+        p = optimizer.propose(gg, {"maxContextLength": 1048576}, None, MEM_64, {}, estimate=est)
+        self.assertEqual(p["kv_source"], "LM Studio estimate")
+        self.assertEqual(p["proposed_context"], 1048576)
+
+
+class LibraryTests(unittest.TestCase):
+    def test_hub_model_resolves_to_variant_folders(self):
+        probe = {"models": [mlx_model("lmstudio-community/Foo-MLX-4bit", 1), mlx_model("lmstudio-community/Foo-MLX-8bit", 1),
+                            mlx_model("other/Unrelated", 1)],
+                 "hub": {"pub/foo": ["lmstudio-community/foo-mlx-4bit", "lmstudio-community/foo-mlx-8bit"]},
+                 "lms_ls": [{"modelKey": "pub/foo", "path": "pub/foo", "type": "llm"}]}
+        res = optimizer.resolve_library(probe)
+        self.assertEqual([m["rel"] for m in res[0]["concretes"]],
+                         ["lmstudio-community/Foo-MLX-4bit", "lmstudio-community/Foo-MLX-8bit"])
+
+
+class AgentTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(os.environ, {"LMSTUDIO_HOME": self.tmp.name})
+        self.env.start()
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    def test_write_and_delete_inside_config_dir(self):
+        r = agent.handle({"op": "write", "files": {"pub/m.json": "{}"}})
+        self.assertTrue(r["ok"])
+        self.assertEqual(r["result"]["configs"], {"pub/m.json": "{}"})
+        r = agent.handle({"op": "write", "files": {"pub/m.json": None}})
+        self.assertEqual(r["result"]["configs"], {})
+
+    def test_refuses_path_traversal_and_non_json(self):
+        for rel in ("../../escape.json", "/etc/passwd.json", "pub/m.txt"):
+            r = agent.handle({"op": "write", "files": {rel: "{}"}})
+            self.assertFalse(r["ok"], rel)
+        self.assertFalse(Path(self.tmp.name, "escape.json").exists())
+
+    def test_refuses_invalid_json_and_writes_nothing(self):
+        r = agent.handle({"op": "write", "files": {"a.json": "{}", "b.json": "{not json"}})
+        self.assertFalse(r["ok"])
+        self.assertFalse((agent.config_dir() / "a.json").exists())
+
+    def test_gguf_header_parser(self):
+        path = Path(self.tmp.name, "t.gguf")
+
+        def s(x):
+            b = x.encode()
+            return struct.pack("<Q", len(b)) + b
+        kv = [s("general.architecture") + struct.pack("<I", 8) + s("llama"),
+              s("llama.block_count") + struct.pack("<I", 4) + struct.pack("<I", 32),
+              s("tokenizer.ggml.tokens") + struct.pack("<I", 9) + struct.pack("<I", 8) + struct.pack("<Q", 2) + s("a") + s("b"),
+              s("llama.attention.head_count_kv") + struct.pack("<I", 9) + struct.pack("<I", 4) + struct.pack("<Q", 2) + struct.pack("<II", 8, 8)]
+        path.write_bytes(b"GGUF" + struct.pack("<I", 3) + struct.pack("<Q", 0) + struct.pack("<Q", len(kv)) + b"".join(kv))
+        meta = agent.read_gguf_metadata(path)
+        self.assertEqual(meta, {"general.architecture": "llama", "llama.block_count": 32,
+                                "llama.attention.head_count_kv": [8, 8]})
+
+
+class TransportTests(unittest.TestCase):
+    def test_rejects_option_injection_in_target(self):
+        for bad in ("-oProxyCommand=calc", "user@host;rm -rf /", "a b", ""):
+            with self.assertRaises(transport.TransportError, msg=bad):
+                transport.SSHTransport(bad)
+
+    def test_rejects_option_like_identity_path(self):
+        with self.assertRaises(transport.TransportError):
+            transport.SSHTransport("user@host", identity="-oProxyCommand=calc")
+
+    def test_rejects_shell_in_remote_python(self):
+        with self.assertRaises(transport.TransportError):
+            transport.SSHTransport("user@host", python="python3; rm -rf ~")
+
+    def test_ssh_command_uses_batch_mode_and_end_of_options(self):
+        cmd = transport.SSHTransport("user@host", port=2222)._cmd()
+        self.assertIn("BatchMode=yes", cmd)
+        self.assertEqual(cmd[cmd.index("--") + 1], "user@host")
+
+
+class HistoryTests(unittest.TestCase):
+    def test_record_and_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            h = History(Path(d) / "x.db")
+            sid = h.record("t", "apply", [{"rel": "a.json", "before": None, "after": "{}"}])
+            snap = h.snapshot(sid)
+            self.assertEqual(snap["files"][0]["before"], None)
+            self.assertEqual(h.snapshots()[0]["file_count"], 1)
+
+
+class AppRoundTripTests(unittest.TestCase):
+    """Apply then restore against a fake LM Studio home, through the App layer."""
+
+    def test_apply_then_restore_restores_exact_bytes(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as data, \
+                mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
+            cdir = agent.config_dir()
+            (cdir / "pub").mkdir(parents=True)
+            original = '{\n  "preset": "",\n  "operation": {"fields": []},\n  "load": {"fields": [{"key": "llm.load.contextLength", "value": 4096}]}\n}'
+            (cdir / "pub" / "M-MLX.json").write_text(original, "utf-8")
+            app = server.App(data)
+            v = {"rel": "pub/M-MLX.json", "current_text": original, "proposed_text": '{"load": {"fields": []}}'}
+            app.plan = {v["rel"]: ("pub/m", "pub/m", v)}
+            r = app.apply({"rels": [v["rel"]]})
+            self.assertEqual(r["written"], ["pub/M-MLX.json"])
+            self.assertEqual((cdir / "pub" / "M-MLX.json").read_text("utf-8"), v["proposed_text"])
+            app.restore({"snapshot_id": r["snapshot_id"]})
+            self.assertEqual((cdir / "pub" / "M-MLX.json").read_text("utf-8"), original)
+            kinds = [s["kind"] for s in app.history.snapshots()]
+            self.assertEqual(kinds, ["restore", "apply"])
+
+    def test_apply_refuses_when_file_changed_since_scan(self):
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as data, \
+                mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
+            app = server.App(data)
+            v = {"rel": "pub/M.json", "current_text": "{}", "proposed_text": '{"a": 1}'}
+            app.plan = {v["rel"]: ("k", "k", v)}
+            with self.assertRaises(RuntimeError):
+                app.apply({"rels": [v["rel"]]})  # file doesn't exist, so it no longer matches the scan
+
+
+class ServerSecurityTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = tempfile.TemporaryDirectory()
+        cls.app = server.App(cls.data.name)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), None)
+        cls.port = cls.httpd.server_address[1]
+        cls.httpd.RequestHandlerClass = server.make_handler(cls.app, cls.port)
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        cls.data.cleanup()
+
+    def req(self, path, headers=None, data=None):
+        r = urllib.request.Request("http://127.0.0.1:%d%s" % (self.port, path), headers=headers or {}, data=data)
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_page_embeds_token_and_security_headers(self):
+        r = urllib.request.urlopen("http://127.0.0.1:%d/" % self.port, timeout=5)
+        body = r.read().decode()
+        self.assertIn(self.app.token, body)
+        self.assertIn("frame-ancestors 'none'", r.headers["Content-Security-Policy"])
+
+    def test_api_requires_token(self):
+        self.assertEqual(self.req("/api/settings")[0], 403)
+        self.assertEqual(self.req("/api/settings", {"X-LMConfig-Token": "wrong"})[0], 403)
+        self.assertEqual(self.req("/api/settings", {"X-LMConfig-Token": self.app.token})[0], 200)
+
+    def test_dns_rebinding_host_is_rejected(self):
+        h = {"X-LMConfig-Token": self.app.token, "Host": "evil.example:%d" % self.port}
+        self.assertEqual(self.req("/api/settings", h)[0], 403)
+        self.assertEqual(self.req("/", {"Host": "evil.example"})[0], 403)
+
+    def test_cross_origin_post_is_rejected(self):
+        h = {"X-LMConfig-Token": self.app.token, "Origin": "http://evil.example", "Content-Type": "application/json"}
+        self.assertEqual(self.req("/api/settings", h, b"{}")[0], 403)
+
+    def test_post_requires_json_content_type(self):
+        h = {"X-LMConfig-Token": self.app.token, "Content-Type": "text/plain"}
+        self.assertEqual(self.req("/api/backup", h, b"{}")[0], 415)
+
+    def test_bad_content_length_is_rejected(self):
+        import http.client
+        for bad in ("-1", "abc", str(server.MAX_BODY + 1)):
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            c.putrequest("POST", "/api/backup", skip_accept_encoding=True)
+            c.putheader("X-LMConfig-Token", self.app.token)
+            c.putheader("Content-Type", "application/json")
+            c.putheader("Content-Length", bad)
+            c.endheaders()
+            self.assertIn(c.getresponse().status, (400, 413), bad)
+            c.close()
+
+    def test_static_files_are_whitelisted(self):
+        for p in ("/../server.py", "/static/../server.py", "/server.py", "/%2e%2e/server.py"):
+            self.assertEqual(self.req(p)[0], 404, p)
+
+    def test_sdk_install_needs_explicit_confirmation(self):
+        h = {"X-LMConfig-Token": self.app.token, "Content-Type": "application/json"}
+        with mock.patch("lmconfig.sdk_support.install") as inst:
+            code, _ = self.req("/api/sdk/install", h, b"{}")
+            self.assertEqual(code, 400)
+            inst.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

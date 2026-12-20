@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lmconfig-token" content="__LMCONFIG_TOKEN__">
+<title>lmstudio.config</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <h1>lmstudio.config</h1>
+  <nav>
+    <button data-tab="models" class="active">Models</button>
+    <button data-tab="connect">Connection</button>
+    <button data-tab="settings">Settings</button>
+    <button data-tab="history">History</button>
+  </nav>
+  <span id="status" class="muted"></span>
+</header>
+
+<main>
+  <section id="tab-models">
+    <div class="bar">
+      <button id="scan" class="primary">Scan library</button>
+      <button id="apply" disabled>Apply selected</button>
+      <button id="backup">Back up now</button>
+      <span id="scan-summary" class="muted"></span>
+    </div>
+    <div id="sdk-banner" class="banner hidden"></div>
+    <div id="models"><p class="muted">Scan to read every model in LM Studio and calculate settings for it. Nothing is written until you click Apply, and every apply is backed up first.</p></div>
+  </section>
+
+  <section id="tab-connect" class="hidden">
+    <h2>Find LM Studio</h2>
+    <p class="muted">Looks for an LM Studio server on this computer and on your local network (the /24 subnet of each network adapter).</p>
+    <div class="bar"><button id="discover" class="primary">Find LM Studio</button><button id="test">Test connection</button></div>
+    <div id="discover-results"></div>
+    <div id="test-results"></div>
+  </section>
+
+  <section id="tab-settings" class="hidden">
+    <h2>Settings</h2>
+    <form id="settings-form" autocomplete="off">
+      <fieldset>
+        <legend>LM Studio server</legend>
+        <label>URL <input name="lmstudio_url" placeholder="http://127.0.0.1:1234"></label>
+        <label>Ports to scan when finding <input name="discovery_ports" placeholder="1234"></label>
+      </fieldset>
+      <fieldset>
+        <legend>File access (where LM Studio keeps its per-model settings)</legend>
+        <label><input type="radio" name="access" value="local"> LM Studio runs on this computer</label>
+        <label><input type="radio" name="access" value="ssh"> LM Studio runs on another computer: use SSH</label>
+        <div id="ssh-fields">
+          <label>SSH login (user@host) <input name="ssh_target" placeholder="user@192.168.1.20"></label>
+          <label>SSH port (blank = 22) <input name="ssh_port" inputmode="numeric"></label>
+          <label>Private key file (optional) <input name="ssh_identity" placeholder="~/.ssh/id_ed25519"></label>
+          <label>Python on that computer <input name="remote_python" placeholder="python3"></label>
+          <p class="muted">Key-based login only: the app never asks for, sends or stores passwords. Check it first with <code>ssh user@host</code> in a terminal.</p>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Optimizer</legend>
+        <label>Memory budget, % of RAM (or VRAM) <input name="memory_budget_percent" type="number" min="10" max="95" step="1"></label>
+        <label>Memory budget in GiB (overrides %, 0 = off) <input name="memory_budget_gb" type="number" min="0" step="0.5"></label>
+        <label>Context cap in tokens (0 = model maximum) <input name="context_cap" type="number" min="0" step="1024"></label>
+        <label>GGUF KV-cache quantization
+          <select name="kv_quant_gguf"><option value="auto">Auto: 8-bit when it buys a longer context</option><option value="never">Never</option></select></label>
+        <label>MLX KV-cache quantization (experimental in LM Studio)
+          <select name="kv_quant_mlx"><option value="never">Never</option><option value="auto">Auto: 8-bit when it buys a longer context</option></select></label>
+      </fieldset>
+      <button type="submit" class="primary">Save settings</button> <span id="settings-msg" class="muted"></span>
+    </form>
+  </section>
+
+  <section id="tab-history" class="hidden">
+    <h2>History</h2>
+    <p class="muted">Every backup, apply and restore. "Restore" puts the files back the way they were just before that snapshot. Restores are recorded too, so they can be undone.</p>
+    <div id="history"></div>
+  </section>
+</main>
+<dialog id="viewer"><pre id="viewer-text"></pre><form method="dialog"><button>Close</button></form></dialog>
+<script src="/app.js"></script>
+</body>
+</html>

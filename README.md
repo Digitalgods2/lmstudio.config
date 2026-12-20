@@ -1,40 +1,192 @@
 # lmstudio.config
 
-A local web app that finds your LM Studio, reads every model in its library, and writes a tuned per-model configuration for each one. Every configuration it replaces is first saved to a local SQLite database, so any earlier setup can be restored with one click.
+**Tune every model in your LM Studio library for long-context work, with a full backup of every change and one-click restore.**
 
-Runs on Windows, macOS and Linux. It needs Python 3.10 or newer and nothing else; the core uses only the standard library.
+lmstudio.config is a small local web app. It finds your LM Studio, whether on this computer or another one on your network, and reads every model you've downloaded. For each model it works out the longest context window your memory can really hold. It then saves those settings as LM Studio's own per-model defaults, so they apply whenever the model loads: from LM Studio's chat window, from the API, from `lms load`, or by just-in-time loading.
+
+Before it changes anything, it saves the previous configuration in a local SQLite database. The History page lists every backup, apply and restore, and can put back any earlier state of one file or all of them.
+
+It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the core uses nothing outside the Python standard library.
+
+---
 
 ## What it does
 
-- **Finds LM Studio.** Scans this computer and the local network for an LM Studio server (port 1234 by default) and fills in the URL for you. If the scan doesn't find it, enter the host and port in **Settings**.
-- **Reads your library.** Lists every downloaded model and variant, along with each model's architecture (layers, attention layout, KV heads, sliding windows, experts) and the per-model defaults LM Studio currently has saved.
-- **Calculates settings.** Works out the KV-cache cost per token from each model's own architecture, then picks the largest context window that fits your memory budget alongside the weights. It also turns on flash attention and full GPU offload for GGUF models, adds KV-cache quantization only where it's needed to reach long contexts, and fills in the vendor's sampling defaults where LM Studio has none.
-- **Backs up before it writes.** The current config of every model is saved to `lmconfig.db` before anything changes. The **History** page shows every snapshot and restores any of them. A restore backs up the current state first, so it can be undone too.
-- **Benchmarks (optional).** Loads a model with the proposed settings and measures time to first token and tokens per second. This needs the LM Studio Python SDK (`lmstudio`); if it's missing, the app offers to install it and installs only after you confirm.
+| Step | What happens |
+|---|---|
+| **Find** | Scans this computer and your local network (the /24 subnet of each network adapter) for LM Studio's server on port 1234, or any ports you list, and fills in the URL. If it can't find it, type the URL in **Settings**. |
+| **Read** | Lists every model and variant LM Studio knows about. For each one it reads the architecture from the model files (`config.json` for MLX/safetensors, the GGUF header for GGUF), the vendor's sampling defaults, and the per-model defaults LM Studio has saved now. |
+| **Calculate** | Works out how much KV-cache memory each token of context costs for that exact architecture, then picks the longest context that fits your memory budget next to the model's weights (details below). |
+| **Show** | For every model: the current and proposed context, a memory bar (weights, KV cache at full context, runtime overhead, against your budget) and every setting that would change, with the reason. |
+| **Back up and apply** | Click **Apply selected**. The current files are saved to the database first; then the new files are written and read back to confirm. |
+| **Restore** | **History** lists every snapshot. Undo a whole apply, restore one file, or roll back to any backup. Restores are recorded too, so they can be undone. |
+| **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK; if it isn't installed, the app offers to install it and installs only after you confirm. |
 
-## Why it uses SSH for remote machines
+### How settings are chosen
 
-LM Studio's HTTP API can list and load models, but it can't save a model's default settings. Those live in files on the machine that runs LM Studio (`~/.lmstudio/.internal/user-concrete-model-default-config/`). So:
+The goal is the longest usable context for coding agents, tool use and long documents, without ever running out of memory.
 
-- **LM Studio on this computer:** the app reads and writes those files directly.
-- **LM Studio on another computer:** the app uses OpenSSH (built into Windows 10+, macOS and Linux) to run a small helper script there with that machine's `python3`. Key-based SSH login must already work, for example `ssh user@host` with no password prompt.
+1. **Memory budget.** By default 70% of RAM on Apple Silicon (unified memory) or of GPU VRAM elsewhere, capped at the macOS GPU wired-memory limit if you've set one. You can change the percentage or set a fixed number of GiB in Settings.
+2. **KV cost per token, from the real architecture.** Only full-attention layers grow with context. Sliding-window layers (Gemma, GPT-OSS and others) and linear or recurrent layers (Qwen 3.5/3.8 and others) cost a fixed amount, so hybrid models get far more context than a naive estimate would give them. For GGUF models the app also asks LM Studio's own estimator (`lms load --estimate-only`), which knows about tensors that are streamed from disk rather than held in memory.
+3. **Context.** The largest standard size (…, 128K, 192K, 256K, 384K, 512K, …) whose full KV cache fits the budget, never above the model's maximum or your context cap.
+4. **KV-cache quantization, only when it helps.** For GGUF models, if the model's maximum context doesn't fit at 16-bit, the app switches the K and V caches to 8-bit (`q8_0`, near-lossless), but only if that actually buys a longer context. MLX KV quantization is experimental in LM Studio, so it stays off unless you turn it on in Settings.
+5. **Sampling defaults.** Models that LM Studio has no curated defaults for (for example a GGUF downloaded straight from Hugging Face) get the vendor's recommended temperature, top-k and top-p from the model file. A value you've already set is never overwritten.
 
-Because the settings are saved in LM Studio's own files, they apply wherever the model gets loaded: LM Studio's UI, the API, `lms load` and just-in-time loading.
+Flash attention and GPU offload are left on LM Studio's automatic settings. In LM Studio 0.4 these already turn flash attention on for Apple and NVIDIA GPUs and offload every layer when the model fits.
 
-## Quick start
+### What it writes, and what it never touches
+
+- It writes only LM Studio's per-model default files: `~/.lmstudio/.internal/user-concrete-model-default-config/**/*.json`. The helper refuses any path outside that folder and any file that isn't valid JSON.
+- Settings you added yourself (system prompt, seed, reasoning options and so on) are kept. Only the settings listed above are changed.
+- Config files for models no longer in your library are left alone, though they're included in the backups.
+- Your first scan of each machine automatically backs up every existing per-model config file.
+
+---
+
+## Requirements
+
+- **Python 3.10 or newer** on the computer that runs the app.
+- **LM Studio 0.4 or newer.**
+- If LM Studio runs on a **different** computer: **key-based SSH login** to it (a password login won't work), and **Python 3** on that computer. Python 3 ships with recent macOS once the Command Line Tools are installed, and with most Linux distributions.
+
+## Install on Windows
+
+1. **Install Python.** Download it from <https://www.python.org/downloads/windows/> and tick **"Add python.exe to PATH"** during setup, or run this in PowerShell:
+   ```powershell
+   winget install Python.Python.3.12
+   ```
+2. **Get the app.** Either clone it:
+   ```powershell
+   git clone https://github.com/Digitalgods2/lmstudio.config.git
+   cd lmstudio.config
+   ```
+   or click **Code → Download ZIP** on GitHub and unzip it.
+3. **Start it.** Double-click `run.bat`, or run it from a terminal:
+   ```powershell
+   .\run.bat
+   ```
+   The first run creates a private Python environment in `.venv`. Your browser then opens at **http://127.0.0.1:8765**.
+
+OpenSSH is built into Windows 10 and 11. If `ssh` isn't recognised, add it under **Settings → System → Optional features → OpenSSH Client**.
+
+## Install on macOS
+
+1. **Install Python 3** if you don't have it. Either install Apple's Command Line Tools:
+   ```bash
+   xcode-select --install
+   ```
+   or install Python with Homebrew:
+   ```bash
+   brew install python
+   ```
+2. **Get the app:**
+   ```bash
+   git clone https://github.com/Digitalgods2/lmstudio.config.git
+   cd lmstudio.config
+   ```
+3. **Start it:**
+   ```bash
+   ./run.sh
+   ```
+   The first run creates `.venv`. Your browser then opens at **http://127.0.0.1:8765**.
+
+On Linux, follow the macOS steps; you may need your distribution's `python3-venv` package.
+
+**Options** (both launchers): `--port 9000` uses a different port; `--no-browser` stops the browser from opening.
+
+---
+
+## Connecting to LM Studio
+
+### LM Studio on the same computer
+
+Open the **Connection** tab and click **Find LM Studio**, then **Use this**. That's all.
+
+### LM Studio on another computer (for example a Mac mini on your network)
+
+1. **Let the finder see it.** In LM Studio on that computer, open the **Developer** tab, start the server, and turn on **Serve on Local Network**.
+2. **Turn on SSH there.** On a Mac, go to **System Settings → General → Sharing → Remote Login**. On Windows, install the **OpenSSH Server** optional feature.
+3. **Set up key login once** from the computer that runs this app:
+   - macOS or Linux:
+     ```bash
+     ssh-keygen -t ed25519        # press Enter at each prompt if you don't have a key yet
+     ssh-copy-id user@192.168.1.20
+     ```
+   - Windows (PowerShell):
+     ```powershell
+     ssh-keygen -t ed25519
+     type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh user@192.168.1.20 "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+     ```
+4. **Trust the host key** by connecting once by hand and answering `yes` after checking the fingerprint:
+   ```bash
+   ssh user@192.168.1.20
+   ```
+   The app never accepts unknown host keys by itself.
+5. In the app, click **Find LM Studio**, then **Use this** next to that computer. In **Settings**, check the SSH login (`user@host`) and click **Save**. Then go back to **Connection** and click **Test connection**. Both boxes should turn green.
+
+### Why SSH?
+
+LM Studio's HTTP API can list and load models, but it can't save a model's default settings; those are files on the computer that runs LM Studio. To edit them remotely, the app pipes a small read/write helper (`lmconfig/agent.py`, standard library only) through SSH to that computer's `python3`. Nothing is installed there and nothing stays behind.
+
+---
+
+## Using it
+
+1. **Models → Scan library.** The first scan also backs up every existing config.
+2. Review each model's proposed context, memory bar and list of changes. Click **View current file** or **View proposed file** to see the exact JSON.
+3. Tick the models you want to change (all changed ones are ticked by default) and click **Apply selected**.
+4. LM Studio picks up the new defaults the next time each model loads. Models that are already loaded keep their current settings until they're reloaded.
+5. To undo, open **History** and click **Undo this snapshot**, or restore a single file.
+
+**Benchmark** loads a second copy of the model while it runs, so make sure there's room for it next to anything already loaded.
+
+## Settings reference
+
+| Setting | Default | Meaning |
+|---|---|---|
+| LM Studio URL | `http://127.0.0.1:1234` | Where the LM Studio server is. |
+| Ports to scan | `1234` | Ports the finder tries, for example `1234 1235`. |
+| File access | This computer | Or **SSH** with `user@host`, optional port, optional key file, and the remote Python command. |
+| Memory budget % | 70 | Share of RAM (unified memory) or VRAM the model and its full KV cache may use. |
+| Memory budget GiB | 0 (off) | A fixed budget that overrides the percentage. |
+| Context cap | 0 (model maximum) | Upper limit for every model, for example 131072. |
+| GGUF KV quantization | Auto | 8-bit K/V cache only when it allows a longer context. |
+| MLX KV quantization | Never | Same, for MLX models (experimental in LM Studio). |
+
+## Security
+
+- The web UI listens on **127.0.0.1 only**, so it can't be reached from your network.
+- Every API call needs a random token, created fresh on each start, that lives in the page. Other websites can't read it, and requests whose `Host` or `Origin` doesn't match are refused. This blocks cross-site request forgery and DNS-rebinding attacks.
+- A strict Content-Security-Policy is applied, and the page never inserts model names or file contents as HTML.
+- SSH runs in batch mode with key authentication only. The app never asks for, stores or sends a password, and never accepts unknown host keys. SSH targets and the remote Python command are checked against strict patterns, so option or shell injection is rejected.
+- The remote helper writes only `.json` files inside LM Studio's per-model config folder, and checks that every file is valid JSON before writing any of them.
+- The SDK is installed only after you confirm, with a pinned version range (`lmstudio>=1.5,<2`), into the app's own `.venv`.
+- Your settings and history are stored in `data/` next to the app. That folder is git-ignored and never leaves your computer.
+
+## Limitations
+
+- **MLX memory estimates come from architecture math.** LM Studio's own estimator doesn't yet account for context length with MLX models. MLX allocates the KV cache as it's used, so a long context limit costs memory only once a conversation actually gets that long.
+- **Parallel sessions.** LM Studio can run several requests per model at once (4 by default). The budget is sized for one session using the full context; if several long agent sessions hit the same model at the same time, lower the budget or the context cap.
+- **Unusual architectures** (for example looped-layer models) are estimated conservatively and marked *low confidence* in the UI.
+- **Speculative decoding** (Draft MTP) isn't configured automatically yet.
+
+## Development
 
 ```bash
-# Windows
-run.bat
-
-# macOS / Linux
-./run.sh
+python -m unittest discover -s tests -v
 ```
 
-The launcher creates a `.venv`, starts the server and opens http://127.0.0.1:8765 in your browser.
+The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, and the server's security guards. They use only the standard library.
 
-## Safety
-
-- Nothing is written until you click **Apply**, and every apply is preceded by a backup.
-- Settings you added yourself that the optimizer doesn't manage are kept as they are.
-- Configs for models that are no longer in your library are never touched.
+```
+lmconfig/
+  agent.py        helper that runs on the LM Studio machine (probe, estimate, read and write configs)
+  transport.py    runs the helper in-process or over SSH
+  optimizer.py    KV-cache model and per-model proposals
+  discovery.py    LM Studio finder
+  db.py           SQLite snapshot history
+  sdk_support.py  SDK detection, install and benchmark
+  server.py       local web server and JSON API
+  static/         the web UI (HTML, CSS, JS)
+run.bat / run.sh  launchers
+```
