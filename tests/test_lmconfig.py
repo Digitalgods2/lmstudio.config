@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import struct
 import tempfile
@@ -10,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from lmconfig import agent, optimizer, server, transport
+from lmconfig import agent, optimizer, sdk_support, server, transport
 from lmconfig.db import History
 
 GIB = 1024 ** 3
@@ -126,6 +127,84 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(p["proposed_context"], 1048576)
 
 
+QWEN4_LIKE = {"general.architecture": "x", "x.block_count": 41, "x.attention.head_count": 16,
+              "x.attention.head_count_kv": 2, "x.attention.key_length": 256, "x.attention.value_length": 256,
+              "x.nextn_predict_layers": 1, "x.context_length": 1048576,
+              "x.attention.recurrent_layers": ([True, True, True, False] * 10) + [False]}
+
+
+class MtpSizingTests(unittest.TestCase):
+    def setUp(self):
+        self.model = {"rel": "p/r/m.gguf", "format": "gguf", "size_bytes": 36 * GIB, "gguf": QWEN4_LIKE}
+        self.est = {"base": int(23.5 * GIB), "per_token": 20884}
+        self.entry = {"maxContextLength": 1048576}
+
+    def test_mtp_untouched_without_a_choice(self):
+        p = optimizer.propose(self.model, self.entry, None, MEM_64, {}, estimate=self.est)
+        self.assertTrue(p["mtp_supported"])
+        self.assertNotIn(optimizer.K_MTP, [c["key"] for c in p["changes"]])
+        self.assertEqual(p["proposed_context"], 1048576)
+
+    def test_mtp_on_writes_key_and_shrinks_context_for_extra_layer(self):
+        p = optimizer.propose(self.model, self.entry, None, MEM_64, {}, estimate=self.est,
+                              mtp={"enabled": True, "reason": "measured +6%"})
+        changes = {c["key"]: c for c in p["changes"]}
+        self.assertIs(changes[optimizer.K_MTP]["new"], True)
+        self.assertEqual(changes[optimizer.K_MTP]["reason"], "measured +6%")
+        self.assertAlmostEqual(p["kv_per_token"], 20884 * 11 / 10)
+        # 1M no longer fits a 70% budget at 16-bit with MTP's extra KV, so Auto keeps 1M with an 8-bit cache...
+        self.assertEqual(p["proposed_context"], 1048576)
+        self.assertTrue(p["kv_quantized"])
+        used = p["weights_bytes"] + p["overhead_bytes"] + p["proposed_context"] * p["kv_per_token"] * optimizer.Q8_0_FACTOR
+        self.assertLessEqual(used, 0.70 * 64 * GIB)
+        # ...and with KV quantization off, the context shrinks instead.
+        p16 = optimizer.propose(self.model, self.entry, None, MEM_64, {"kv_quant_gguf": "never"}, estimate=self.est,
+                                mtp={"enabled": True})
+        self.assertEqual(p16["proposed_context"], 786432)
+        self.assertFalse(p16["kv_quantized"])
+
+    def test_mtp_off_is_written_explicitly(self):
+        p = optimizer.propose(self.model, self.entry, None, MEM_64, {}, estimate=self.est, mtp={"enabled": False})
+        self.assertIs({c["key"]: c["new"] for c in p["changes"]}[optimizer.K_MTP], False)
+
+    def test_models_without_mtp_layers_ignore_the_choice(self):
+        meta = dict(QWEN4_LIKE)
+        del meta["x.nextn_predict_layers"]
+        m = dict(self.model, gguf=meta)
+        p = optimizer.propose(m, self.entry, None, MEM_64, {}, mtp={"enabled": True})
+        self.assertFalse(p["mtp_supported"])
+        self.assertNotIn(optimizer.K_MTP, [c["key"] for c in p["changes"]])
+
+    def test_mlx_mtp_layers_count_only_global_ones(self):
+        arch = {"num_hidden_layers": 24, "num_attention_heads": 24, "num_key_value_heads": 8, "head_dim": 128,
+                "local_layer_ids": list(range(20)), "mtp": {"num_hidden_layers": 3, "local_layer_ids": [0, 2]}}
+        p = optimizer.kv_profile_mlx(arch)
+        self.assertEqual(p["mtp_layers"], 1)
+
+
+def runs(tps, drafts=None):
+    return [{"prompt": n, "tokens_per_second": t, "draft_tokens": d, "accepted_draft_tokens": (d or 0) // 2}
+            for n, t, d in zip(("summary", "code"), tps, drafts or (None, None))]
+
+
+class MtpVerdictTests(unittest.TestCase):
+    def test_clear_gain_is_recommended(self):
+        v = sdk_support.mtp_verdict(runs((66.0, 60.0)), runs((70.0, 72.0), (300, 320)))
+        self.assertTrue(v["recommend"])
+        self.assertAlmostEqual(v["acceptance_rate"], 0.5)
+        self.assertAlmostEqual(v["per_prompt_speedup"]["code"], 0.2)
+
+    def test_small_gain_is_not_recommended(self):
+        v = sdk_support.mtp_verdict(runs((66.0, 66.0)), runs((67.0, 67.5), (300, 300)))
+        self.assertFalse(v["recommend"])
+        self.assertIn("below", v["explanation"])
+
+    def test_no_draft_tokens_means_mtp_did_not_engage(self):
+        v = sdk_support.mtp_verdict(runs((31.8, 31.5)), runs((40.0, 40.0)))  # faster by chance, but no drafts
+        self.assertFalse(v["engaged"])
+        self.assertFalse(v["recommend"])
+
+
 class LibraryTests(unittest.TestCase):
     def test_hub_model_resolves_to_variant_folders(self):
         probe = {"models": [mlx_model("lmstudio-community/Foo-MLX-4bit", 1), mlx_model("lmstudio-community/Foo-MLX-8bit", 1),
@@ -139,7 +218,7 @@ class LibraryTests(unittest.TestCase):
 
 class AgentTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.env = mock.patch.dict(os.environ, {"LMSTUDIO_HOME": self.tmp.name})
         self.env.start()
 
@@ -164,6 +243,12 @@ class AgentTests(unittest.TestCase):
         r = agent.handle({"op": "write", "files": {"a.json": "{}", "b.json": "{not json"}})
         self.assertFalse(r["ok"])
         self.assertFalse((agent.config_dir() / "a.json").exists())
+
+    def test_load_rejects_bad_identifier_and_option_like_key(self):
+        with mock.patch.object(agent, "lms_exe", return_value=Path("lms")):
+            for req in ({"model_key": "m", "identifier": "a b"}, {"model_key": "m", "identifier": "-x"},
+                        {"model_key": "--yes", "identifier": "ok"}):
+                self.assertFalse(agent.handle(dict(req, op="load"))["ok"], req)
 
     def test_gguf_header_parser(self):
         path = Path(self.tmp.name, "t.gguf")
@@ -203,7 +288,7 @@ class TransportTests(unittest.TestCase):
 
 class HistoryTests(unittest.TestCase):
     def test_record_and_read(self):
-        with tempfile.TemporaryDirectory() as d:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             h = History(Path(d) / "x.db")
             sid = h.record("t", "apply", [{"rel": "a.json", "before": None, "after": "{}"}])
             snap = h.snapshot(sid)
@@ -211,11 +296,52 @@ class HistoryTests(unittest.TestCase):
             self.assertEqual(h.snapshots()[0]["file_count"], 1)
 
 
+class CompareTests(unittest.TestCase):
+    VARIANT = {"rel": "a.json", "format": "gguf", "weights_bytes": 10 * GIB, "overhead_bytes": GIB,
+               "kv_fixed": 0, "kv_per_token_base": 1000, "kv_mtp_extra": 100}
+
+    def test_config_facts_costs_mtp_and_8bit_kv(self):
+        text = json.dumps({"load": {"fields": [{"key": optimizer.K_CTX, "value": 1000},
+                                               {"key": optimizer.K_MTP, "value": True},
+                                               {"key": optimizer.K_KQ, "value": {"checked": True, "value": "q8_0"}}]}})
+        f = optimizer.config_facts(text, self.VARIANT)
+        self.assertEqual((f["context"], f["mtp"], f["kv_8bit"]), (1000, True, True))
+        self.assertAlmostEqual(f["memory_bytes"], 11 * GIB + 1000 * 1100 * optimizer.Q8_0_FACTOR)
+        self.assertEqual(optimizer.config_facts(None, self.VARIANT)["context"], None)
+
+    def test_sides_use_the_last_apply_when_the_file_is_unchanged(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data, \
+                mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
+            app = server.App(data)
+            t = app.transport()
+            sid = app.history.record(t.name, "apply", [{"rel": "a.json", "model_key": "k", "before": "OLD", "after": "NEW"}], "")
+            before, after, _, _, apply_id = app._compare_sides(t, dict(self.VARIANT, proposed_text="NEW"), "NEW")
+            self.assertEqual((before, after, apply_id), ("OLD", "NEW", sid))
+            # Edited by hand since: compare the live file with the proposal instead.
+            before, after, _, _, apply_id = app._compare_sides(t, dict(self.VARIANT, proposed_text="NEW"), "HAND")
+            self.assertEqual((before, after, apply_id), ("HAND", "NEW", None))
+            with self.assertRaises(ValueError):
+                app._compare_sides(t, dict(self.VARIANT, proposed_text="HAND"), "HAND")
+
+
+class BenchmarkStoreTests(unittest.TestCase):
+    def test_latest_benchmark_and_mtp_pref(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            h = History(Path(d) / "x.db")
+            h.add_benchmark("t", "a.json", "mtp", {"speedup": 0.01})
+            h.add_benchmark("t", "a.json", "mtp", {"speedup": 0.08})
+            h.add_benchmark("other", "a.json", "mtp", {"speedup": 0.5})
+            self.assertEqual(h.latest_benchmarks("t", "mtp")["a.json"]["speedup"], 0.08)
+            h.set_mtp("t", "a.json", True, "why")
+            h.set_mtp("t", "a.json", False, "changed mind")
+            self.assertEqual(h.mtp_prefs("t"), {"a.json": {"enabled": False, "reason": "changed mind"}})
+
+
 class AppRoundTripTests(unittest.TestCase):
     """Apply then restore against a fake LM Studio home, through the App layer."""
 
     def test_apply_then_restore_restores_exact_bytes(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as data, \
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data, \
                 mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
             cdir = agent.config_dir()
             (cdir / "pub").mkdir(parents=True)
@@ -232,8 +358,20 @@ class AppRoundTripTests(unittest.TestCase):
             kinds = [s["kind"] for s in app.history.snapshots()]
             self.assertEqual(kinds, ["restore", "apply"])
 
+    def test_set_mtp_only_for_models_with_mtp_layers(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data, \
+                mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
+            app = server.App(data)
+            app.plan = {"a.json": ("k", "k", {"rel": "a.json", "mtp_supported": False}),
+                        "b.json": ("k", "k", {"rel": "b.json", "mtp_supported": True})}
+            with self.assertRaises(ValueError):
+                app.set_mtp({"rel": "a.json", "enabled": True})
+            r = app.set_mtp({"rel": "b.json", "enabled": True})
+            self.assertIn("without a benchmark", r["reason"])
+            self.assertTrue(app.history.mtp_prefs("this computer")["b.json"]["enabled"])
+
     def test_apply_refuses_when_file_changed_since_scan(self):
-        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as data, \
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as data, \
                 mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
             app = server.App(data)
             v = {"rel": "pub/M.json", "current_text": "{}", "proposed_text": '{"a": 1}'}
@@ -245,7 +383,7 @@ class AppRoundTripTests(unittest.TestCase):
 class ServerSecurityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.data = tempfile.TemporaryDirectory()
+        cls.data = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.app = server.App(cls.data.name)
         cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), None)
         cls.port = cls.httpd.server_address[1]

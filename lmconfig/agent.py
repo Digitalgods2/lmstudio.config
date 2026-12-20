@@ -8,6 +8,7 @@ between the markers below.
 import json
 import os
 import platform
+import re
 import shutil
 import struct
 import subprocess
@@ -160,6 +161,7 @@ def _mlx_arch(cfg):
     if "mtp_config" in cfg:
         mtp = cfg["mtp_config"] or {}
         arch["mtp"] = {"num_hidden_layers": mtp.get("num_hidden_layers"),
+                       "local_layer_ids": mtp.get("local_layer_ids"),
                        "target_layer_ids": mtp.get("target_layer_ids")}
     return arch
 
@@ -338,7 +340,46 @@ def write(req):
     return {"configs": read_configs()}
 
 
-OPS = {"probe": probe, "write": write, "estimate": estimate, "configs": lambda _req: read_configs()}
+_IDENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def _lms_run(args, timeout):
+    exe = lms_exe(lmstudio_home())
+    if not exe:
+        raise RuntimeError("lms CLI not found")
+    res = subprocess.run([str(exe)] + args, capture_output=True, text=True, timeout=timeout,
+                         stdin=subprocess.DEVNULL)
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "\n", res.stdout + "\n" + res.stderr).replace("\r", "\n")
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("Loading ")]
+    return res.returncode, lines
+
+
+def load(req):
+    """Load a model under a temporary identifier, with Draft MTP explicitly on or off."""
+    key, ident = str(req["model_key"]), str(req["identifier"])
+    if key.startswith("-") or not _IDENT_RE.match(ident):
+        raise ValueError("bad model key or identifier")
+    args = ["load", key, "--identifier", ident, "-y", "-c", str(int(req.get("context", 8192))),
+            "--ttl", str(int(req.get("ttl", 900)))]
+    if req.get("mtp") is not None:  # None: leave Draft MTP to the model's saved settings
+        args.append("--speculative-draft-mtp" if req["mtp"] else "--no-speculative-draft-mtp")
+    code, lines = _lms_run(args, timeout=900)
+    if code != 0 or not any("loaded successfully" in l.lower() for l in lines):
+        detail = [l for l in lines if not l.startswith(("lms ", "To ", "$"))][:2]
+        raise RuntimeError("lms load failed: " + (" ".join(detail) if detail else "no output"))
+    return {"message": next(l for l in lines if "loaded successfully" in l.lower())}
+
+
+def unload(req):
+    ident = str(req["identifier"])
+    if not _IDENT_RE.match(ident):
+        raise ValueError("bad identifier")
+    code, lines = _lms_run(["unload", ident], timeout=120)
+    return {"unloaded": code == 0, "message": lines[-1] if lines else ""}
+
+
+OPS = {"probe": probe, "write": write, "estimate": estimate, "configs": lambda _req: read_configs(),
+       "load": load, "unload": unload}
 
 
 def handle(req):

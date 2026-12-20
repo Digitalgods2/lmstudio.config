@@ -4,6 +4,7 @@ Every write the app makes is a snapshot. Each file row stores the text before
 the write (NULL = the file did not exist) and after it (NULL = deleted), so
 any snapshot can be rolled back exactly.
 """
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -25,6 +26,21 @@ CREATE TABLE IF NOT EXISTS files (
     after TEXT
 );
 CREATE INDEX IF NOT EXISTS files_rel ON files(rel);
+CREATE TABLE IF NOT EXISTS benchmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    target TEXT NOT NULL,
+    rel TEXT NOT NULL,
+    kind TEXT NOT NULL,          -- speed | mtp
+    result TEXT NOT NULL         -- JSON
+);
+CREATE TABLE IF NOT EXISTS mtp_prefs (
+    target TEXT NOT NULL,
+    rel TEXT NOT NULL,
+    enabled INTEGER NOT NULL,
+    reason TEXT,
+    PRIMARY KEY (target, rel)
+);
 """
 
 
@@ -76,3 +92,28 @@ class History:
             s = dict(s)
             s["files"] = [dict(r) for r in c.execute("SELECT * FROM files WHERE snapshot_id = ? ORDER BY rel", (sid,))]
         return s
+
+    # -------------------------------------------------- benchmarks and MTP choices
+    def add_benchmark(self, target, rel, kind, result):
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._conn() as c:
+            c.execute("INSERT INTO benchmarks(created_at, target, rel, kind, result) VALUES (?,?,?,?,?)",
+                      (now, target, rel, kind, json.dumps(result)))
+
+    def latest_benchmarks(self, target, kind):
+        """{rel: newest result} for one target."""
+        with self._conn() as c:
+            rows = c.execute("SELECT rel, created_at, result FROM benchmarks WHERE target = ? AND kind = ? "
+                             "ORDER BY id", (target, kind)).fetchall()
+        return {r["rel"]: dict(json.loads(r["result"]), measured_at=r["created_at"]) for r in rows}
+
+    def set_mtp(self, target, rel, enabled, reason):
+        with self._conn() as c:
+            c.execute("INSERT INTO mtp_prefs(target, rel, enabled, reason) VALUES (?,?,?,?) "
+                      "ON CONFLICT(target, rel) DO UPDATE SET enabled = excluded.enabled, reason = excluded.reason",
+                      (target, rel, int(bool(enabled)), reason))
+
+    def mtp_prefs(self, target):
+        with self._conn() as c:
+            rows = c.execute("SELECT rel, enabled, reason FROM mtp_prefs WHERE target = ?", (target,)).fetchall()
+        return {r["rel"]: {"enabled": bool(r["enabled"]), "reason": r["reason"]} for r in rows}

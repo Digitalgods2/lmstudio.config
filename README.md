@@ -21,6 +21,8 @@ It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the co
 | **Back up and apply** | Click **Apply selected**. The current files are saved to the database first; then the new files are written and read back to confirm. |
 | **Restore** | **History** lists every snapshot. Undo a whole apply, restore one file, or roll back to any backup. Restores are recorded too, so they can be undone. |
 | **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK; if it isn't installed, the app offers to install it and installs only after you confirm. |
+| **Compare before vs after** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
+| **Draft MTP** (optional) | For models with multi-token-prediction layers, measures speed with Draft MTP off and on, and lets you turn it on only if it actually helps on your machine. |
 
 ### How settings are chosen
 
@@ -140,6 +142,31 @@ LM Studio's HTTP API can list and load models, but it can't save a model's defau
 
 **Benchmark** loads a second copy of the model while it runs, so make sure there's room for it next to anything already loaded.
 
+Hover over any button, option or field to see what it does.
+
+### Before vs after
+
+Every model the app has changed gets a **Compare before vs after** button. It:
+
+1. Saves a safety copy of the model's live settings file to History.
+2. Writes the original settings (from the snapshot that changed them), loads the model, and runs two test prompts: a ~3,000-token summary and a short coding task.
+3. Does the same with the new settings.
+4. Puts the live file back exactly as it was, and reads it back to check.
+
+The chart shows, for each setting file: generation speed (tokens/s), prompt processing speed, time to first token, context window and memory needed at full context. Differences within ±3% are shown as "about the same", because repeated runs of the same settings vary by about 2%. Speeds are measured at the same 8K test context for both, so they compare like with like; context and memory come from each file. Then click **Keep new config** or **Revert to original**. A revert is recorded in History, so it can be undone too. Click **Show as table** for the exact numbers.
+
+If a model hasn't been changed yet, the comparison is between its current settings and the proposed ones.
+
+### Draft MTP (multi-token prediction)
+
+Some models ship small extra layers that draft several tokens at once, which the main model then checks. LM Studio calls this Draft MTP. Whether it helps depends on the model, the runtime and your hardware, so the app measures it instead of guessing:
+
+- **Benchmark MTP** loads the model twice at 8K context (MTP off, then on), runs the same two prompts, and reports the speed change and how many drafted tokens were accepted.
+- MTP is recommended only if LM Studio actually produced draft tokens *and* generation got at least 5% faster.
+- **Use MTP** adds `llm.load.speculativeDecoding.draftMtp` to the proposed settings and re-sizes the context, because the MTP layers keep their own KV cache. Nothing is written until you click **Apply selected**.
+
+For example, on an M5 Pro Mac mini, a Qwen 4 35B-A3B GGUF ran 8% faster with MTP (43% of drafts accepted), while Inkling 2 Mini (MLX) produced no draft tokens at all, so MTP did nothing for it on that runtime.
+
 ## Settings reference
 
 | Setting | Default | Meaning |
@@ -168,7 +195,9 @@ LM Studio's HTTP API can list and load models, but it can't save a model's defau
 - **MLX memory estimates come from architecture math.** LM Studio's own estimator doesn't yet account for context length with MLX models. MLX allocates the KV cache as it's used, so a long context limit costs memory only once a conversation actually gets that long.
 - **Parallel sessions.** LM Studio can run several requests per model at once (4 by default). The budget is sized for one session using the full context; if several long agent sessions hit the same model at the same time, lower the budget or the context cap.
 - **Unusual architectures** (for example looped-layer models) are estimated conservatively and marked *low confidence* in the UI.
-- **Speculative decoding** (Draft MTP) isn't configured automatically yet.
+- **Only the selected variant can be benchmarked.** When a model has several variants (for example 4-bit and 8-bit), LM Studio's `lms load` and SDK always load the one selected in **My Models**. The app configures every variant, but to benchmark another one, select it in LM Studio first and scan again.
+- **Draft MTP** is never turned on automatically: you choose it after benchmarking.
+- **Comparisons briefly swap the settings file.** While a comparison runs (about a minute), don't load that model in LM Studio yourself, or it may pick up the "before" settings.
 
 ## Development
 
@@ -185,7 +214,7 @@ lmconfig/
   optimizer.py    KV-cache model and per-model proposals
   discovery.py    LM Studio finder
   db.py           SQLite snapshot history
-  sdk_support.py  SDK detection, install and benchmark
+  sdk_support.py  SDK detection, install, benchmarks, Draft MTP and before/after comparisons
   server.py       local web server and JSON API
   static/         the web UI (HTML, CSS, JS)
 run.bat / run.sh  launchers

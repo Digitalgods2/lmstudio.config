@@ -29,6 +29,7 @@ K_CTX = "llm.load.contextLength"
 K_KQ = "llm.load.llama.kCacheQuantizationType"
 K_VQ = "llm.load.llama.vCacheQuantizationType"
 K_MLXQ = "llm.load.mlx.kvCacheQuantization"
+K_MTP = "llm.load.speculativeDecoding.draftMtp"
 
 
 # ---------------------------------------------------------------- KV cache model
@@ -79,7 +80,12 @@ def kv_profile_mlx(arch):
     notes.insert(0, "%d of %d layers grow with context" % (full * loop, layers * loop))
     if arch.get("attention_k_eq_v"):
         notes.append("keys and values may share storage; counted twice to stay safe")
-    return {"per_token": per, "fixed": fixed, "conf": conf, "notes": notes}
+    mtp = arch.get("mtp")
+    mtp_layers = None
+    if mtp:  # extra full-attention layers that only run with Draft MTP
+        mtp_layers = max(0, int(mtp.get("num_hidden_layers") or 0) - len(mtp.get("local_layer_ids") or []))
+    return {"per_token": per, "fixed": fixed, "conf": conf, "notes": notes,
+            "mtp_layers": mtp_layers, "per_layer": full_kvh * full_hd * 2 * 2, "full_layers": full * loop}
 
 
 def kv_profile_gguf(meta):
@@ -105,10 +111,10 @@ def kv_profile_gguf(meta):
         full = (layers - nextn) // int(g("full_attention_interval"))
     else:
         full = layers - nextn
-    if nextn:
-        notes.append("multi-token-prediction layer not counted (only used with Draft MTP)")
     notes.insert(0, "%d of %d layers grow with context" % (full, layers))
-    return {"per_token": full * kvh * (k_len + v_len) * 2, "fixed": 0, "conf": "medium", "notes": notes}
+    per_layer = kvh * (k_len + v_len) * 2
+    return {"per_token": full * per_layer, "fixed": 0, "conf": "medium", "notes": notes,
+            "mtp_layers": nextn or None, "per_layer": per_layer, "full_layers": full}
 
 
 # ---------------------------------------------------------------- library resolution
@@ -202,8 +208,12 @@ def sampling_defaults(model):
     return out
 
 
-def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=False):
-    """Return the proposal for one concrete model: new config text plus an explained diff."""
+def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=False, mtp=None):
+    """Return the proposal for one concrete model: new config text plus an explained diff.
+
+    mtp: None leaves Draft MTP as it is; a dict {"enabled": bool, "reason": str} sets it
+    (and, when enabled, sizes the context for the MTP layer's extra KV cache).
+    """
     settings = dict(DEFAULT_SETTINGS, **(settings or {}))
     fmt = model["format"]
     try:
@@ -228,6 +238,19 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
     else:
         weights_eff, per_token, fixed = weights, None, 0
         warnings.append("Couldn't read this model's architecture; context left unchanged.")
+    mtp_supported = bool(prof and prof.get("mtp_layers") is not None)
+    mtp_on = bool(mtp and mtp.get("enabled") and mtp_supported)
+    per_token_base, mtp_extra = per_token, 0
+    if per_token and prof and prof.get("mtp_layers"):
+        if source == "LM Studio estimate":
+            mtp_extra = per_token * prof["mtp_layers"] / prof["full_layers"]
+        else:
+            mtp_extra = prof["mtp_layers"] * prof["per_layer"]
+    if mtp_on and per_token and prof.get("mtp_layers"):
+        if source == "LM Studio estimate":  # its estimate leaves the MTP layer out
+            per_token = per_token * (prof["full_layers"] + prof["mtp_layers"]) / prof["full_layers"]
+        else:
+            per_token += prof["mtp_layers"] * prof["per_layer"]
 
     model_max = max_context(entry, model)
     target = min(model_max, int(settings.get("context_cap") or model_max))
@@ -272,6 +295,12 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
         _set_field(new, "load", K_MLXQ, {"enabled": True, "bits": 8, "groupSize": 64, "quantizedStart": 5000})
         reasons[K_MLXQ] = "8-bit KV cache past 5k tokens to reach the longer context within budget"
 
+    if mtp is not None and mtp_supported:
+        _set_field(new, "load", K_MTP, mtp_on)
+        reasons[K_MTP] = mtp.get("reason") or ("Draft MTP on" if mtp_on else "Draft MTP off")
+        if mtp_on and prof.get("mtp_layers"):
+            reasons[K_CTX] = (reasons.get(K_CTX, "") + "; includes the KV cache of %d MTP layer(s)" % prof["mtp_layers"]).lstrip("; ")
+
     if not is_hub:  # hub models already ship vendor sampling defaults via model.yaml
         for k, v in sampling_defaults(model).items():
             if k not in op_now:
@@ -288,11 +317,13 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
                                 "reason": reasons.get(k, "")})
     return {
         "rel": config_rel(model), "format": fmt, "weights_bytes": weights_eff,
-        "kv_per_token": per_token, "kv_fixed": fixed, "kv_source": source,
+        "kv_per_token": per_token, "kv_per_token_base": per_token_base, "kv_mtp_extra": mtp_extra,
+        "kv_fixed": fixed, "kv_source": source,
         "kv_confidence": "high" if source == "LM Studio estimate" else (prof or {}).get("conf"),
         "kv_notes": (prof or {}).get("notes", []), "budget_bytes": budget, "overhead_bytes": overhead,
         "model_max_context": model_max, "current_context": load_now.get(K_CTX),
         "proposed_context": _fields(new, "load").get(K_CTX), "kv_quantized": quant,
+        "mtp_supported": mtp_supported, "mtp_current": load_now.get(K_MTP), "mtp_proposed": _fields(new, "load").get(K_MTP),
         "current_text": current_text, "proposed_text": new_text if changes else current_text,
         "changes": changes, "warnings": warnings,
     }
@@ -302,9 +333,13 @@ def _fmt_bytes(n):
     return "%.1f KiB" % (n / 1024) if n < 1024 ** 2 else "%.2f MiB" % (n / 1024 ** 2)
 
 
-def plan(probe, settings, estimates=None):
-    """Proposals for every model in the library. estimates: {concrete rel: {base, per_token}}."""
+def plan(probe, settings, estimates=None, mtp_prefs=None):
+    """Proposals for every model in the library.
+
+    estimates: {concrete rel: {base, per_token}}; mtp_prefs: {config rel: {enabled, reason}}.
+    """
     estimates = estimates or {}
+    mtp_prefs = mtp_prefs or {}
     configs = probe.get("configs") or {}
     memory = probe.get("memory") or {}
     hub_keys = {k.lower() for k in (probe.get("hub") or {})}
@@ -322,7 +357,7 @@ def plan(probe, settings, estimates=None):
             is_hub = (e.get("path") or "").lower() in hub_keys
             for m in item["concretes"]:
                 p = propose(m, e, configs.get(config_rel(m)), memory, settings,
-                            estimates.get(m["rel"]), is_hub)
+                            estimates.get(m["rel"]), is_hub, mtp_prefs.get(config_rel(m)))
                 p["concrete"] = m["rel"]
                 p["selected_variant"] = _is_selected(e, m)
                 row["variants"].append(p)
@@ -337,3 +372,23 @@ def _is_selected(entry, model):
         return True
     tail = sel.split("@", 1)[-1]
     return tail in rel or rel.endswith(tail)
+
+
+def config_facts(text, variant):
+    """Context, Draft MTP, KV precision and full-context memory for one per-model config text."""
+    try:
+        cfg = json.loads(text) if text else {}
+    except ValueError:
+        cfg = {}
+    load = _fields(cfg, "load") if cfg else {}
+    ctx = load.get(K_CTX)
+    mtp = load.get(K_MTP)
+    kq = load.get(K_KQ) if variant.get("format") == "gguf" else None
+    mq = load.get(K_MLXQ) if variant.get("format") != "gguf" else None
+    q8 = bool((isinstance(kq, dict) and kq.get("checked")) or (isinstance(mq, dict) and mq.get("enabled")))
+    factor = (Q8_0_FACTOR if variant.get("format") == "gguf" else MLX_Q8_FACTOR) if q8 else 1
+    memory = None
+    if ctx and variant.get("kv_per_token_base"):
+        per = variant["kv_per_token_base"] + (variant.get("kv_mtp_extra") or 0 if mtp else 0)
+        memory = variant["weights_bytes"] + variant["overhead_bytes"] + (variant.get("kv_fixed") or 0) + ctx * per * factor
+    return {"context": ctx, "mtp": mtp, "kv_8bit": q8, "memory_bytes": memory}

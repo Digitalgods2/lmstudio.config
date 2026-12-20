@@ -87,7 +87,8 @@ function memoryBar(v, ctx) {
 
 function variantBlock(row, v) {
   const changed = v.changes.length > 0;
-  const cb = h("input", { type: "checkbox", "data-rel": v.rel, checked: changed, disabled: !changed, onchange: updateApply });
+  const cb = h("input", { type: "checkbox", "data-rel": v.rel, checked: changed, disabled: !changed, onchange: updateApply,
+    title: changed ? "Include this model file when you click Apply selected." : "Nothing to change: this file already has the optimal settings." });
   const block = h("div", { class: "variant" },
     h("div", { class: "row" },
       h("label", {}, cb, " ", h("code", {}, v.concrete)),
@@ -104,12 +105,193 @@ function variantBlock(row, v) {
     block.append(h("table", {}, h("tr", {}, h("th", {}, "Setting"), h("th", {}, "Now"), h("th", {}, "New"), h("th", {}, "Why")),
       v.changes.map((c) => h("tr", {}, h("td", {}, h("code", {}, c.key)), h("td", {}, show(c.old)), h("td", {}, show(c.new)), h("td", { class: "muted" }, c.reason)))));
   }
+  if (v.mtp_supported) block.append(mtpBlock(v));
+  block.append(compareBlock(v));
   block.append(h("div", { class: "bar" },
-    h("button", { onclick: () => viewText("Current: " + v.rel, v.current_text) }, "View current file"),
-    changed && h("button", { onclick: () => viewText("Proposed: " + v.rel, v.proposed_text) }, "View proposed file"),
-    h("button", { onclick: (e) => runBenchmark(e.target, v) }, "Benchmark"),
-    h("span", { class: "muted", id: "bench-" + CSS.escape(v.rel) })));
+    h("button", { title: "Show the JSON settings file LM Studio has saved for this model right now.", onclick: () => viewText("Current: " + v.rel, v.current_text) }, "View current file"),
+    changed && h("button", { title: "Show the JSON settings file the app would write for this model.", onclick: () => viewText("Proposed: " + v.rel, v.proposed_text) }, "View proposed file"),
+    h("button", { title: v.selected_variant ? "Load this model with the proposed settings, time a ~3,000-token prompt (first-token time and tokens per second), then unload it." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.", disabled: !v.selected_variant, onclick: (e) => runBenchmark(e.target, v) }, "Benchmark"),
+    h("span", { class: "muted", id: "bench-" + CSS.escape(v.rel) }, v.speed_benchmark ? speedText(v.speed_benchmark) : "")));
   return block;
+}
+
+const speedText = (r) => `load ${r.load_seconds}s · first token ${r.time_to_first_token_s?.toFixed(2)}s for ${r.prompt_tokens} prompt tokens · ${r.tokens_per_second?.toFixed(1)} tokens/s · loaded context ${tok(r.loaded_context)}`;
+const pct = (x) => x == null ? "?" : (x >= 0 ? "+" : "") + (x * 100).toFixed(1) + "%";
+
+function mtpBlock(v) {
+  const state = v.mtp_proposed ?? v.mtp_current;
+  const b = v.mtp_benchmark;
+  const box = h("div", { class: "mtp" },
+    h("div", { class: "row" },
+      h("b", {}, "Draft MTP (multi-token prediction)"),
+      h("span", { class: "pill" + (state ? " good" : "") }, state === true ? "on" : state === false ? "off" : "LM Studio default"),
+      v.mtp_proposed !== undefined && v.mtp_proposed !== v.mtp_current && h("span", { class: "pill warn" }, "pending: click Apply selected")));
+  if (b) {
+    box.append(h("p", { class: b.recommend ? "good-text" : "muted" }, b.explanation));
+    box.append(h("table", {}, h("tr", {}, h("th", {}, "Prompt"), h("th", {}, "Without MTP"), h("th", {}, "With MTP"), h("th", {}, "Change")),
+      (b.runs?.off || []).map((r, i) => {
+        const on = b.runs.on[i] || {};
+        return h("tr", {}, h("td", {}, r.prompt), h("td", {}, `${r.tokens_per_second?.toFixed(1)} tok/s`),
+          h("td", {}, `${on.tokens_per_second?.toFixed(1)} tok/s` + (on.draft_tokens ? ` · ${on.accepted_draft_tokens}/${on.draft_tokens} drafts accepted` : "")),
+          h("td", {}, pct(b.per_prompt_speedup?.[r.prompt])));
+      })));
+    box.append(h("p", { class: "muted" }, `Measured ${new Date(b.measured_at).toLocaleString()} at ${tok(b.context)} context.`));
+  } else {
+    box.append(h("p", { class: "muted" }, "This model has multi-token-prediction layers. Benchmark it to see whether Draft MTP actually speeds it up on this machine."));
+  }
+  box.append(h("div", { class: "bar" },
+    h("button", { title: v.selected_variant ? "Load the model twice (Draft MTP off, then on), run the same two prompts each time, and compare tokens per second. Unloads afterwards." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.", disabled: !v.selected_variant, onclick: (e) => runMtpBenchmark(e.target, v) }, b ? "Benchmark MTP again" : "Benchmark MTP"),
+    state !== true && h("button", { class: b?.recommend ? "primary" : "", title: "Add Draft MTP to this model's proposed settings (context is re-sized for its extra memory). Written when you click Apply selected.", onclick: () => setMtp(v, true) }, "Use MTP"),
+    state !== false && h("button", { title: "Set Draft MTP off in this model's proposed settings. Written when you click Apply selected.", onclick: () => setMtp(v, false) }, "Turn MTP off")));
+  return box;
+}
+
+async function runMtpBenchmark(btn, v) {
+  const s = await api("/api/sdk");
+  if (!s.installed && !(await installSdk(btn))) return;
+  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two.`)) return;
+  await busy(btn, "Benchmarking MTP…", async () => {
+    status("Benchmarking Draft MTP for " + v.concrete + "…");
+    const r = await api("/api/benchmark/mtp", { rel: v.rel });
+    status(r.explanation, r.recommend ? "good-text" : "muted");
+    await rescan();
+  });
+}
+
+async function setMtp(v, enabled) {
+  try {
+    await api("/api/mtp", { rel: v.rel, enabled });
+    await rescan();
+    status(`Draft MTP ${enabled ? "on" : "off"} for ${v.concrete} is now part of the plan. Click Apply selected to write it (it's backed up first).`, "good-text");
+  } catch (e) { status(e.message, "bad-text"); }
+}
+
+async function rescan() { scan = await api("/api/scan", {}); renderModels(); }
+
+// ---------------------------------------------------------------- before / after comparison
+const SVG_NS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...kids) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const METRICS = [
+  { key: "tokens_per_second", label: "Generation speed", unit: "tokens/s", better: "higher", src: "measured", fmt: (x) => x.toFixed(1) },
+  { key: "prompt_tokens_per_second", label: "Prompt processing", unit: "tokens/s", better: "higher", src: "measured", fmt: (x) => Math.round(x).toLocaleString() },
+  { key: "time_to_first_token_s", label: "Time to first token", unit: "s", better: "lower", src: "measured", fmt: (x) => x.toFixed(2) },
+  { key: "context", label: "Context window", unit: "tokens", better: "higher", src: "config", fmt: (x) => tok(x) },
+  { key: "memory_bytes", label: "Memory at full context", unit: "GiB", better: "lower", src: "config", fmt: (x) => (x / GIB).toFixed(1) },
+];
+
+let tipEl = null;
+function tip(e, text) {
+  if (!tipEl) { tipEl = h("div", { class: "viz-tip", role: "tooltip" }); document.body.append(tipEl); }
+  if (!text) { tipEl.classList.remove("on"); return; }
+  tipEl.textContent = text;
+  tipEl.style.left = (e.pageX + 12) + "px";
+  tipEl.style.top = (e.pageY + 12) + "px";
+  tipEl.classList.add("on");
+}
+
+function dumbbell(cmp) {
+  const W = 360, ROW = 50, PAD = 14;
+  const chart = h("div", { class: "viz" });
+  chart.append(h("div", { class: "viz-legend" },
+    h("span", {}, h("i", { class: "dot before" }), "Before: " + cmp.before.label),
+    h("span", {}, h("i", { class: "dot after" }), "After: " + cmp.after.label)));
+  for (const m of METRICS) {
+    const a = cmp.before[m.key], b = cmp.after[m.key];
+    const row = h("div", { class: "viz-row" }, h("div", { class: "viz-label" }, m.label, h("small", {}, `${m.unit} · ${m.src === "measured" ? "measured" : "from config"} · ${m.better} is better`)));
+    const vals = [a, b].filter((x) => typeof x === "number");
+    const max = Math.max(...vals, 0) * 1.12 || 1;
+    const x = (val) => PAD + (W - 2 * PAD) * (val / max);
+    const g = svg("svg", { width: W, height: ROW, viewBox: `0 0 ${W} ${ROW}`, role: "img", "aria-label": `${m.label}: before ${a == null ? "not set" : m.fmt(a)}, after ${b == null ? "not set" : m.fmt(b)} ${m.unit}` });
+    g.append(svg("line", { x1: PAD, x2: W - PAD, y1: 28, y2: 28, class: "viz-track" }));
+    if (typeof a === "number" && typeof b === "number") g.append(svg("line", { x1: x(a), x2: x(b), y1: 28, y2: 28, class: "viz-link" }));
+    const same = typeof a === "number" && a === b;
+    for (const [side, val, cls] of [["Before", a, "before"], ["After", b, "after"]]) {
+      if (typeof val !== "number") continue;
+      const label = svg("text", { x: x(val), y: 14, class: "viz-value", "text-anchor": "middle" }, m.fmt(val) + (same ? " (both)" : ""));
+      if (same && cls === "after") label.setAttribute("visibility", "hidden");
+      if (typeof a === "number" && typeof b === "number" && Math.abs(x(a) - x(b)) < 44) label.setAttribute("y", cls === "before" ? 14 : ROW - 1);
+      const dot = svg("circle", { cx: x(val), cy: 28, r: 6, class: "viz-dot " + cls });
+      const hit = svg("circle", { cx: x(val), cy: 28, r: 14, class: "viz-hit" });
+      const text = `${side}: ${(cls === "before" ? cmp.before : cmp.after).label}\n${m.label}: ${m.fmt(val)} ${m.unit}`;
+      hit.addEventListener("mousemove", (e) => tip(e, text));
+      hit.addEventListener("mouseleave", (e) => tip(e, null));
+      g.append(label, dot, hit);
+    }
+    row.append(h("div", { class: "viz-plot" }, g));
+    let delta = "not set before";
+    let cls = "muted";
+    if (typeof a === "number" && typeof b === "number" && a !== 0) {
+      const d = b / a - 1;
+      const good = m.better === "higher" ? d > 0.03 : d < -0.03;
+      const bad = m.better === "higher" ? d < -0.03 : d > 0.03;
+      delta = `${pct(d)} ${good ? "▲ better" : bad ? "▼ worse" : "≈ same"}`;
+      cls = good ? "good-text" : bad ? "bad-text" : "muted";
+    } else if (a == null && b != null) delta = "LM Studio default before";
+    row.append(h("div", { class: "viz-delta " + cls }, delta));
+    chart.append(row);
+  }
+  return chart;
+}
+
+function compareTable(cmp) {
+  return h("table", { class: "viz-table" },
+    h("tr", {}, h("th", {}, "Metric"), h("th", {}, "Before"), h("th", {}, "After"), h("th", {}, "Change")),
+    METRICS.map((m) => {
+      const a = cmp.before[m.key], b = cmp.after[m.key];
+      return h("tr", {}, h("td", {}, `${m.label} (${m.unit})`), h("td", {}, a == null ? "not set" : m.fmt(a)), h("td", {}, b == null ? "not set" : m.fmt(b)),
+        h("td", {}, typeof a === "number" && typeof b === "number" && a ? pct(b / a - 1) : "–"));
+    }),
+    h("tr", {}, h("td", {}, "Draft MTP"), h("td", {}, show(cmp.before.mtp)), h("td", {}, show(cmp.after.mtp)), h("td", {}, "")),
+    h("tr", {}, h("td", {}, "8-bit KV cache"), h("td", {}, cmp.before.kv_8bit ? "yes" : "no"), h("td", {}, cmp.after.kv_8bit ? "yes" : "no"), h("td", {}, "")));
+}
+
+function compareBlock(v) {
+  const cmp = v.comparison;
+  const box = h("div", { class: "compare" }, h("div", { class: "row" }, h("b", {}, "Before vs after"),
+    h("button", { title: v.selected_variant ? "Benchmark this model with its original settings and with the new ones (same prompts, same 8K test context), and chart the difference. Your live settings file is backed up first and put back afterwards." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to compare it.", disabled: !v.selected_variant, onclick: (e) => runCompare(e.target, v) }, cmp ? "Compare again" : "Compare before vs after")));
+  if (!cmp) {
+    box.append(h("p", { class: "muted" }, "Measures tokens per second and response time with the original settings and with the new ones, so you can keep the new settings or go back."));
+    return box;
+  }
+  const tableWrap = h("div", { class: "hidden" }, compareTable(cmp));
+  box.append(h("p", { class: "muted" }, `Measured ${new Date(cmp.measured_at).toLocaleString()}. Speeds are measured at the same ${tok(cmp.test_context)} test context for both; context and memory come from each settings file.`));
+  box.append(dumbbell(cmp), tableWrap);
+  const applied = cmp.apply_snapshot_id != null;
+  box.append(h("div", { class: "bar" },
+    h("button", { title: "Show the same numbers as a table.", onclick: (e) => { tableWrap.classList.toggle("hidden"); e.target.textContent = tableWrap.classList.contains("hidden") ? "Show as table" : "Hide table"; } }, "Show as table"),
+    applied
+      ? h("button", { class: "primary", title: "Keep the new settings. Nothing is changed.", onclick: () => status(`Keeping the new settings for ${v.concrete}.`, "good-text") }, "Keep new config")
+      : h("button", { class: "primary", title: "Back up the current file, then write the proposed settings for this model.", onclick: (e) => applyOne(e.target, v) }, "Apply new config"),
+    applied
+      ? h("button", { title: `Put this model's settings file back to how it was before snapshot #${cmp.apply_snapshot_id}. The current version is recorded first, so this can be undone.`, onclick: (e) => restore(e.target, { id: cmp.apply_snapshot_id }, v.rel).then(rescan) }, "Revert to original")
+      : h("button", { title: "Leave this model's current settings as they are.", onclick: () => status(`Keeping the current settings for ${v.concrete}.`, "good-text") }, "Keep current config")));
+  return box;
+}
+
+async function runCompare(btn, v) {
+  const s = await api("/api/sdk");
+  if (!s.installed && !(await installSdk(btn))) return;
+  if (!confirm(`Compare ${v.concrete} before and after?\n\nThe model is loaded twice at an 8K test context (once with each settings file), runs two test prompts each time, and is unloaded. Its live settings file is backed up and put back afterwards. Don't load this model in LM Studio until it finishes (about a minute).`)) return;
+  await busy(btn, "Comparing…", async () => {
+    status("Benchmarking " + v.concrete + " before and after…");
+    const r = await api("/api/compare", { rel: v.rel });
+    status(r.restored ? "Comparison done; live settings file put back." : "Comparison done, but the live settings file could not be verified: check History.", r.restored ? "good-text" : "bad-text");
+    await rescan();
+  });
+}
+
+async function applyOne(btn, v) {
+  if (!confirm(`Back up and then write the proposed settings for ${v.concrete}?`)) return;
+  await busy(btn, "Applying…", async () => {
+    const r = await api("/api/apply", { rels: [v.rel] });
+    status(`Applied. Backup is snapshot #${r.snapshot_id}.`, "good-text");
+    await rescan();
+  });
 }
 
 function updateApply() { $("#apply").disabled = !document.querySelector("#models input[type=checkbox]:checked"); }
@@ -134,7 +316,7 @@ async function refreshSdk() {
   const b = $("#sdk-banner");
   if (s.installed) { b.classList.add("hidden"); return s; }
   b.replaceChildren(h("span", {}, "Benchmarks use the LM Studio Python SDK, which isn't installed."),
-    h("button", { class: "primary", onclick: (e) => installSdk(e.target) }, "Install SDK"));
+    h("button", { class: "primary", title: "Install LM Studio's Python SDK (pip package 'lmstudio') into this app's own Python environment. Asks first.", onclick: (e) => installSdk(e.target) }, "Install SDK"));
   b.classList.remove("hidden");
   return s;
 }
@@ -156,7 +338,7 @@ async function runBenchmark(btn, v) {
   await busy(btn, "Benchmarking…", async () => {
     out.textContent = "loading…";
     const r = await api("/api/benchmark", { rel: v.rel });
-    out.textContent = `load ${r.load_seconds}s · first token ${r.time_to_first_token_s?.toFixed(2)}s for ${r.prompt_tokens} prompt tokens · ${r.tokens_per_second?.toFixed(1)} tokens/s · loaded context ${tok(r.loaded_context)}`;
+    out.textContent = speedText(r);
   });
 }
 
@@ -173,7 +355,7 @@ $("#discover").addEventListener("click", (e) => busy(e.target, "Searching…", a
     box.append(h("div", { class: "card row" },
       h("b", {}, f.url), f.name && h("span", { class: "muted" }, f.name), f.local && h("span", { class: "pill good" }, "this computer"),
       h("span", { class: "muted" }, `${f.model_count} models` + (f.loaded.length ? ` · loaded: ${f.loaded.join(", ")}` : "")),
-      h("button", { class: "primary", onclick: () => useServer(f) }, "Use this")));
+      h("button", { class: "primary", title: f.local ? "Use this LM Studio server; its settings files are on this computer." : "Use this LM Studio server and fill in the SSH host for it in Settings.", onclick: () => useServer(f) }, "Use this")));
   }
 }));
 
@@ -229,12 +411,12 @@ async function loadHistory() {
     const files = h("table", {}, s.files.map((f) => h("tr", {},
       h("td", {}, h("code", {}, f.rel)),
       h("td", { class: "muted" }, s.kind === "backup" ? "backed up" : f.was_missing ? "created" : f.now_missing ? "deleted" : "changed"),
-      h("td", {}, h("button", { onclick: () => viewFile(s.id, f.id) }, "View"),
-        s.kind !== "backup" ? " " : null,
-        h("button", { onclick: (e) => restore(e.target, s, f.rel) }, s.kind === "backup" ? "Restore this file" : "Undo this file")))));
+      h("td", {}, h("button", { title: "Show this file's contents before and after this snapshot.", onclick: () => viewFile(s.id, f.id) }, "View"),
+        " ",
+        h("button", { title: s.kind === "backup" ? "Put this one file back exactly as it was in this backup. The current version is recorded first." : "Put this one file back the way it was before this snapshot. The current version is recorded first.", onclick: (e) => restore(e.target, s, f.rel) }, s.kind === "backup" ? "Restore this file" : "Undo this file")))));
     box.append(h("div", { class: "card" },
       h("h3", {}, `#${s.id} ${s.kind}`, h("span", { class: "muted" }, new Date(s.created_at).toLocaleString()), h("span", { class: "pill" }, s.target), h("span", { class: "muted" }, s.note || "")),
-      h("div", { class: "bar" }, h("button", { onclick: (e) => restore(e.target, s) }, s.kind === "backup" ? `Restore all ${s.file_count} files` : "Undo this snapshot")),
+      h("div", { class: "bar" }, h("button", { title: s.kind === "backup" ? "Put every file in this backup back exactly as it was. The current versions are recorded first, so this can be undone." : "Put every file this snapshot changed back the way it was before. The current versions are recorded first, so this can be undone.", onclick: (e) => restore(e.target, s) }, s.kind === "backup" ? `Restore all ${s.file_count} files` : "Undo this snapshot")),
       files));
   }
 }

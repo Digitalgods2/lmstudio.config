@@ -11,10 +11,10 @@
 <header>
   <h1>lmstudio.config</h1>
   <nav>
-    <button data-tab="models" class="active">Models</button>
-    <button data-tab="connect">Connection</button>
-    <button data-tab="settings">Settings</button>
-    <button data-tab="history">History</button>
+    <button data-tab="models" class="active" title="Your LM Studio models: current settings, proposed settings, benchmarks and Apply.">Models</button>
+    <button data-tab="connect" title="Find LM Studio on this computer or your network, and test the connection.">Connection</button>
+    <button data-tab="settings" title="Where LM Studio is, how to reach its files, and how the optimizer sizes models.">Settings</button>
+    <button data-tab="history" title="Every backup, apply and restore, with one-click undo.">History</button>
   </nav>
   <span id="status" class="muted"></span>
 </header>
@@ -22,9 +22,9 @@
 <main>
   <section id="tab-models">
     <div class="bar">
-      <button id="scan" class="primary">Scan library</button>
-      <button id="apply" disabled>Apply selected</button>
-      <button id="backup">Back up now</button>
+      <button id="scan" class="primary" title="Read every model and its saved settings from LM Studio and calculate the best settings. Changes nothing.">Scan library</button>
+      <button id="apply" disabled title="Back up the current files, then write the proposed settings for every ticked model. LM Studio uses them the next time each model loads.">Apply selected</button>
+      <button id="backup" title="Save a copy of every per-model settings file to the history database, without changing anything.">Back up now</button>
       <span id="scan-summary" class="muted"></span>
     </div>
     <div id="sdk-banner" class="banner hidden"></div>
@@ -34,7 +34,7 @@
   <section id="tab-connect" class="hidden">
     <h2>Find LM Studio</h2>
     <p class="muted">Looks for an LM Studio server on this computer and on your local network (the /24 subnet of each network adapter).</p>
-    <div class="bar"><button id="discover" class="primary">Find LM Studio</button><button id="test">Test connection</button></div>
+    <div class="bar"><button id="discover" class="primary" title="Scan this computer and your local network for LM Studio servers on the ports listed in Settings.">Find LM Studio</button><button id="test" title="Check that the LM Studio server answers at the saved URL, and that the app can read its settings files (directly or over SSH).">Test connection</button></div>
     <div id="discover-results"></div>
     <div id="test-results"></div>
   </section>
@@ -44,32 +44,32 @@
     <form id="settings-form" autocomplete="off">
       <fieldset>
         <legend>LM Studio server</legend>
-        <label>URL <input name="lmstudio_url" placeholder="http://127.0.0.1:1234"></label>
-        <label>Ports to scan when finding <input name="discovery_ports" placeholder="1234"></label>
+        <label title="Address of LM Studio's server, e.g. http://127.0.0.1:1234 for this computer or http://192.168.1.20:1234 for another one. Used to list and benchmark models.">URL <input name="lmstudio_url" placeholder="http://127.0.0.1:1234" title="Address of LM Studio's server, e.g. http://127.0.0.1:1234 for this computer or http://192.168.1.20:1234 for another one. Used to list and benchmark models."></label>
+        <label title="Ports the finder tries on each address, separated by spaces or commas. LM Studio uses 1234 unless you changed it.">Ports to scan when finding <input name="discovery_ports" placeholder="1234" title="Ports the finder tries on each address, separated by spaces or commas. LM Studio uses 1234 unless you changed it."></label>
       </fieldset>
       <fieldset>
         <legend>File access (where LM Studio keeps its per-model settings)</legend>
-        <label><input type="radio" name="access" value="local"> LM Studio runs on this computer</label>
-        <label><input type="radio" name="access" value="ssh"> LM Studio runs on another computer: use SSH</label>
+        <label title="LM Studio is installed on the same computer as this app: its settings files are read and written directly."><input type="radio" name="access" value="local" title="LM Studio is installed on the same computer as this app: its settings files are read and written directly."> LM Studio runs on this computer</label>
+        <label title="LM Studio is on another computer: the app reaches its settings files over SSH with key-based login."><input type="radio" name="access" value="ssh" title="LM Studio is on another computer: the app reaches its settings files over SSH with key-based login."> LM Studio runs on another computer: use SSH</label>
         <div id="ssh-fields">
-          <label>SSH login (user@host) <input name="ssh_target" placeholder="user@192.168.1.20"></label>
-          <label>SSH port (blank = 22) <input name="ssh_port" inputmode="numeric"></label>
-          <label>Private key file (optional) <input name="ssh_identity" placeholder="~/.ssh/id_ed25519"></label>
-          <label>Python on that computer <input name="remote_python" placeholder="python3"></label>
+          <label title="The SSH login for the LM Studio computer, as user@host (host can be a name or an IP address). Key-based login must already work.">SSH login (user@host) <input name="ssh_target" placeholder="user@192.168.1.20" title="The SSH login for the LM Studio computer, as user@host (host can be a name or an IP address). Key-based login must already work."></label>
+          <label title="SSH port on the LM Studio computer. Leave blank for the standard port 22.">SSH port (blank = 22) <input name="ssh_port" inputmode="numeric" title="SSH port on the LM Studio computer. Leave blank for the standard port 22."></label>
+          <label title="Path to the private key to log in with, e.g. ~/.ssh/id_ed25519. Leave blank to use your default SSH key and SSH config. The key itself is never read by the app.">Private key file (optional) <input name="ssh_identity" placeholder="~/.ssh/id_ed25519" title="Path to the private key to log in with, e.g. ~/.ssh/id_ed25519. Leave blank to use your default SSH key and SSH config. The key itself is never read by the app."></label>
+          <label title="The command that starts Python 3 on the LM Studio computer: usually python3 on macOS and Linux, python or py on Windows.">Python on that computer <input name="remote_python" placeholder="python3" title="The command that starts Python 3 on the LM Studio computer: usually python3 on macOS and Linux, python or py on Windows."></label>
           <p class="muted">Key-based login only: the app never asks for, sends or stores passwords. Check it first with <code>ssh user@host</code> in a terminal.</p>
         </div>
       </fieldset>
       <fieldset>
         <legend>Optimizer</legend>
-        <label>Memory budget, % of RAM (or VRAM) <input name="memory_budget_percent" type="number" min="10" max="95" step="1"></label>
-        <label>Memory budget in GiB (overrides %, 0 = off) <input name="memory_budget_gb" type="number" min="0" step="0.5"></label>
-        <label>Context cap in tokens (0 = model maximum) <input name="context_cap" type="number" min="0" step="1024"></label>
-        <label>GGUF KV-cache quantization
-          <select name="kv_quant_gguf"><option value="auto">Auto: 8-bit when it buys a longer context</option><option value="never">Never</option></select></label>
-        <label>MLX KV-cache quantization (experimental in LM Studio)
-          <select name="kv_quant_mlx"><option value="never">Never</option><option value="auto">Auto: 8-bit when it buys a longer context</option></select></label>
+        <label title="How much of the LM Studio computer's memory one model, plus its full context, may use. 70% leaves room for the operating system and other apps. Lower it if you run other heavy work alongside.">Memory budget, % of RAM (or VRAM) <input name="memory_budget_percent" type="number" min="10" max="95" step="1" title="How much of the LM Studio computer's memory one model, plus its full context, may use. 70% leaves room for the operating system and other apps. Lower it if you run other heavy work alongside."></label>
+        <label title="A fixed memory budget in GiB that replaces the percentage above. 0 means use the percentage.">Memory budget in GiB (overrides %, 0 = off) <input name="memory_budget_gb" type="number" min="0" step="0.5" title="A fixed memory budget in GiB that replaces the percentage above. 0 means use the percentage."></label>
+        <label title="Never set a context longer than this many tokens, e.g. 131072. 0 lets each model go up to its own maximum if memory allows.">Context cap in tokens (0 = model maximum) <input name="context_cap" type="number" min="0" step="1024" title="Never set a context longer than this many tokens, e.g. 131072. 0 lets each model go up to its own maximum if memory allows."></label>
+        <label title="Whether GGUF models may store their context (KV cache) in 8 bits instead of 16 to fit a longer context. 8-bit is nearly lossless.">GGUF KV-cache quantization
+          <select name="kv_quant_gguf" title="Whether GGUF models may store their context (KV cache) in 8 bits instead of 16 to fit a longer context. 8-bit is nearly lossless."><option value="auto" title="Use an 8-bit KV cache only when the full 16-bit context won't fit and 8-bit allows a longer one.">Auto: 8-bit when it buys a longer context</option><option value="never" title="Always keep the KV cache at 16 bits; the context is shortened instead if it doesn't fit.">Never</option></select></label>
+        <label title="Same as above for MLX models. LM Studio marks MLX KV-cache quantization as experimental, so it's off by default.">MLX KV-cache quantization (experimental in LM Studio)
+          <select name="kv_quant_mlx" title="Same as above for MLX models. LM Studio marks MLX KV-cache quantization as experimental, so it's off by default."><option value="never" title="Always keep the MLX KV cache at 16 bits; the context is shortened instead if it doesn't fit.">Never</option><option value="auto" title="Use an 8-bit MLX KV cache only when the full 16-bit context won't fit and 8-bit allows a longer one.">Auto: 8-bit when it buys a longer context</option></select></label>
       </fieldset>
-      <button type="submit" class="primary">Save settings</button> <span id="settings-msg" class="muted"></span>
+      <button type="submit" class="primary" title="Save these settings. Scan again afterwards to recalculate the proposals.">Save settings</button> <span id="settings-msg" class="muted"></span>
     </form>
   </section>
 
@@ -79,7 +79,7 @@
     <div id="history"></div>
   </section>
 </main>
-<dialog id="viewer"><pre id="viewer-text"></pre><form method="dialog"><button>Close</button></form></dialog>
+<dialog id="viewer"><pre id="viewer-text"></pre><form method="dialog"><button title="Close this window.">Close</button></form></dialog>
 <script src="/app.js"></script>
 </body>
 </html>

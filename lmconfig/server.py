@@ -117,7 +117,15 @@ class App:
                             estimates[m["rel"]] = {"per_token": per, "base": a - per * 8192}
                     except transport.TransportError:
                         pass
-        rows = optimizer.plan(probe, self.settings(), estimates)
+        rows = optimizer.plan(probe, self.settings(), estimates, self.history.mtp_prefs(t.name))
+        mtp_runs = self.history.latest_benchmarks(t.name, "mtp")
+        compare_runs = self.history.latest_benchmarks(t.name, "compare")
+        speed_runs = self.history.latest_benchmarks(t.name, "speed")
+        for row in rows:
+            for v in row["variants"]:
+                v["mtp_benchmark"] = mtp_runs.get(v["rel"])
+                v["speed_benchmark"] = speed_runs.get(v["rel"])
+                v["comparison"] = compare_runs.get(v["rel"])
         lib = {i["entry"].get("modelKey"): i["entry"] for i in optimizer.resolve_library(probe)}
         with self.lock:
             self.plan = {}
@@ -193,21 +201,81 @@ class App:
             raise ValueError("Install needs confirmation.")
         return sdk_support.install()
 
-    def benchmark(self, body):
+    def _planned(self, rel, for_benchmark=False):
         with self.lock:
-            if body.get("rel") not in self.plan:
+            if rel not in self.plan:
                 raise ValueError("Scan first, then benchmark.")
-            model_key, load_key, variant = self.plan[body["rel"]]
-        return sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant)
+            entry = self.plan[rel]
+        if for_benchmark and not entry[2].get("selected_variant", True):
+            raise ValueError("LM Studio only loads a model's selected variant. Select %s in LM Studio's "
+                             "My Models, scan again, then benchmark it." % entry[2].get("concrete", rel))
+        return entry
+
+    def benchmark(self, body):
+        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        result = sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant)
+        self.history.add_benchmark(self.transport().name, variant["rel"], "speed", result)
+        return result
+
+    def benchmark_mtp(self, body):
+        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        if not variant.get("mtp_supported"):
+            raise ValueError("This model has no multi-token-prediction layers.")
+        t = self.transport()
+        result = sdk_support.mtp_benchmark(t, self.settings()["lmstudio_url"], load_key)
+        self.history.add_benchmark(t.name, variant["rel"], "mtp", result)
+        return result
+
+    def _compare_sides(self, t, variant, live):
+        """Pick the 'before' and 'after' config texts for a comparison."""
+        for s in self.history.snapshots(limit=1000000):  # newest first
+            if s["kind"] != "apply" or s["target"] != t.name:
+                continue
+            row = next((f for f in self.history.snapshot(s["id"])["files"] if f["rel"] == variant["rel"]), None)
+            if row and row["after"] == live:
+                return (row["before"], live, "Original (before snapshot #%d)" % s["id"],
+                        "Current (applied in snapshot #%d)" % s["id"], s["id"])
+            if row:
+                break  # the file changed again after its last apply
+        if variant.get("proposed_text") and variant["proposed_text"] != live:
+            return live, variant["proposed_text"], "Current", "Proposed (not applied yet)", None
+        raise ValueError("Nothing to compare: this model's settings haven't been changed by the app.")
+
+    def compare(self, body):
+        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        t = self.transport()
+        rel = variant["rel"]
+        live = t.call("configs").get(rel)
+        before, after, before_label, after_label, apply_id = self._compare_sides(t, variant, live)
+        self.history.record(t.name, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}],
+                            "Safety copy before a before/after benchmark of %s" % rel)
+        try:
+            measured = sdk_support.compare_configs(t, self.settings()["lmstudio_url"], load_key, rel,
+                                                   {"before": before, "after": after})
+        finally:
+            restored = t.call("write", files={rel: live})["configs"].get(rel) == live
+        result = {"rel": rel, "test_context": 8192, "apply_snapshot_id": apply_id, "restored": restored,
+                  "before": dict(measured["before"], label=before_label, **optimizer.config_facts(before, variant)),
+                  "after": dict(measured["after"], label=after_label, **optimizer.config_facts(after, variant))}
+        self.history.add_benchmark(t.name, rel, "compare", result)
+        return result
+
+    def set_mtp(self, body):
+        model_key, load_key, variant = self._planned(body.get("rel"))
+        if not variant.get("mtp_supported"):
+            raise ValueError("This model has no multi-token-prediction layers.")
+        t = self.transport()
+        enabled = body.get("enabled") is True
+        measured = self.history.latest_benchmarks(t.name, "mtp").get(variant["rel"])
+        reason = ("Draft MTP %s. Measured %s: %s" % ("on" if enabled else "off", measured["measured_at"], measured["explanation"])
+                  if measured else "Draft MTP %s (chosen without a benchmark)" % ("on" if enabled else "off"))
+        self.history.set_mtp(t.name, variant["rel"], enabled, reason)
+        return {"rel": variant["rel"], "enabled": enabled, "reason": reason}
 
 
 def _load_key(entry, variant):
-    variants = entry.get("variants") or []
-    rel = variant["concrete"].lower()
-    for v in variants:
-        tail = v.split("@", 1)[-1].lower()
-        if rel.endswith(tail) or tail in rel:
-            return v if len(variants) > 1 else entry.get("modelKey")
+    # `lms load` and the SDK accept only the plain model key and always load the variant
+    # selected in LM Studio, so other variants can't be benchmarked until they're selected.
     return entry.get("modelKey")
 
 
@@ -219,7 +287,9 @@ GET_ROUTES = {"/api/settings": lambda app, q: app.settings(), "/api/history": Ap
 POST_ROUTES = {"/api/settings": lambda app, b: app.save_settings(b), "/api/discover": App.discover,
                "/api/test": App.test, "/api/scan": App.scan, "/api/apply": App.apply,
                "/api/backup": App.backup, "/api/restore": App.restore,
-               "/api/sdk/install": App.sdk_install, "/api/benchmark": App.benchmark}
+               "/api/sdk/install": App.sdk_install, "/api/benchmark": App.benchmark,
+               "/api/benchmark/mtp": App.benchmark_mtp, "/api/mtp": App.set_mtp,
+               "/api/compare": App.compare}
 
 
 def make_handler(app, port):
@@ -279,19 +349,24 @@ def make_handler(app, port):
 
         def do_POST(self):
             u = urlparse(self.path)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                self.close_connection = True
+                return self._send(400, {"error": "bad Content-Length"})
+            if not 0 <= length <= MAX_BODY:
+                self.close_connection = True
+                return self._send(413, {"error": "too large"})
+            # Read the body before any refusal: closing a socket with unread data makes
+            # Windows reset the connection, and the client sees a network error instead.
+            raw = self.rfile.read(length)
             err = self._guard(True)
             if err:
                 return self._send(403, {"error": err})
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 return self._send(415, {"error": "JSON only"})
             try:
-                length = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                return self._send(400, {"error": "bad Content-Length"})
-            if not 0 <= length <= MAX_BODY:
-                return self._send(413, {"error": "too large"})
-            try:
-                body = json.loads(self.rfile.read(length) or b"{}")
+                body = json.loads(raw or b"{}")
             except ValueError:
                 return self._send(400, {"error": "bad JSON"})
             route = POST_ROUTES.get(u.path)

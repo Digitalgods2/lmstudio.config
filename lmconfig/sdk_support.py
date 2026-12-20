@@ -1,5 +1,6 @@
 """Optional LM Studio Python SDK: detect, install on request, and benchmark with it."""
 import importlib
+import secrets
 import importlib.metadata
 import importlib.util
 import subprocess
@@ -16,6 +17,13 @@ _PARAGRAPH = ("Distributed systems fail in partial, surprising ways: a network p
               "observability, measuring tail latency rather than averages. ")
 BENCH_PROMPT = (_PARAGRAPH * 45 + "\n\nSummarise the main ideas above as five numbered points, "
                 "then explain which one matters most for a small team and why.")
+
+
+CODE_PROMPT = ("Write a Python module that reads a CSV file of orders (columns: order_id, customer, "
+               "amount, date), returns the total amount per customer and the busiest day, and includes "
+               "type hints, docstrings and three pytest unit tests. Reply with the code only.")
+MTP_PROMPTS = (("summary", BENCH_PROMPT), ("code", CODE_PROMPT))
+MTP_MIN_SPEEDUP = 0.05  # below this, run-to-run noise could explain the difference
 
 
 def status():
@@ -58,8 +66,7 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256):
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
     lms = importlib.import_module("lmstudio")
-    u = urlparse(lmstudio_url)
-    host = "%s:%d" % (u.hostname, u.port or 1234)
+    host = _api_host(lmstudio_url)
     config = _load_config(variant)
     concrete = variant.get("concrete")
     load_key = model_key
@@ -82,3 +89,104 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256):
             }
         finally:
             model.unload()
+
+
+def _api_host(lmstudio_url):
+    u = urlparse(lmstudio_url)
+    return "%s:%d" % (u.hostname, u.port or 1234)
+
+
+def _runs(lms, host, max_tokens):
+    out = []
+    with lms.Client(host) as client:
+        model = client.llm.model(BENCH_ID)  # the instance the helper just loaded
+        for name, prompt in MTP_PROMPTS:
+            # A unique first line stops LM Studio reusing a cached prompt from an earlier run.
+            prompt = "Benchmark run %s.\n\n%s" % (secrets.token_hex(4), prompt)
+            st = model.respond(prompt, config={"maxTokens": max_tokens, "temperature": 0.7}).stats
+            out.append({"prompt": name, "tokens_per_second": st.tokens_per_second,
+                        "time_to_first_token_s": st.time_to_first_token_sec,
+                        "predicted_tokens": st.predicted_tokens_count,
+                        "prompt_tokens": st.prompt_tokens_count,
+                        "draft_tokens": st.total_draft_tokens_count,
+                        "accepted_draft_tokens": st.accepted_draft_tokens_count})
+    return out
+
+
+def mtp_verdict(off, on):
+    """Compare runs without and with Draft MTP; recommend MTP only for a clear, real gain."""
+    def mean_tps(runs):
+        vals = [r["tokens_per_second"] for r in runs if r.get("tokens_per_second")]
+        return sum(vals) / len(vals) if vals else None
+    off_tps, on_tps = mean_tps(off), mean_tps(on)
+    drafted = sum(r.get("draft_tokens") or 0 for r in on)
+    accepted = sum(r.get("accepted_draft_tokens") or 0 for r in on)
+    engaged = drafted > 0
+    speedup = (on_tps / off_tps - 1) if off_tps and on_tps else None
+    per_prompt = {a["prompt"]: (b["tokens_per_second"] / a["tokens_per_second"] - 1)
+                  for a, b in zip(off, on) if a.get("tokens_per_second") and b.get("tokens_per_second")}
+    recommend = bool(engaged and speedup is not None and speedup >= MTP_MIN_SPEEDUP)
+    if not engaged:
+        why = "MTP did not engage: LM Studio produced no draft tokens for this model and runtime."
+    elif speedup is None:
+        why = "Couldn't measure speed."
+    elif recommend:
+        why = "MTP made generation %.0f%% faster (%.1f to %.1f tokens/s), with %.0f%% of drafted tokens accepted." % (
+            speedup * 100, off_tps, on_tps, 100.0 * accepted / drafted)
+    else:
+        why = "MTP changed speed by %+.1f%% (%.1f to %.1f tokens/s), below the %d%% needed to be worth it." % (
+            speedup * 100, off_tps, on_tps, MTP_MIN_SPEEDUP * 100)
+    return {"off_tokens_per_second": off_tps, "on_tokens_per_second": on_tps, "speedup": speedup,
+            "per_prompt_speedup": per_prompt, "engaged": engaged, "acceptance_rate": (accepted / drafted) if drafted else None,
+            "recommend": recommend, "explanation": why}
+
+
+def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=256):
+    """Load the model twice on the LM Studio machine (Draft MTP off, then on), time the same prompts."""
+    if not status()["installed"]:
+        raise RuntimeError("The LM Studio SDK isn't installed.")
+    lms = importlib.import_module("lmstudio")
+    host = _api_host(lmstudio_url)
+    results = {}
+    for label, mtp in (("off", False), ("on", True)):
+        transport.call("unload", identifier=BENCH_ID)  # clear any leftover benchmark instance
+        transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=mtp)
+        try:
+            results[label] = _runs(lms, host, max_tokens)
+        finally:
+            transport.call("unload", identifier=BENCH_ID)
+    return dict(mtp_verdict(results["off"], results["on"]), runs=results, model_key=load_key, context=context)
+
+
+def summarize_runs(runs):
+    """Headline numbers for one config: generation speed, first-token latency, prompt speed."""
+    tps = [r["tokens_per_second"] for r in runs if r.get("tokens_per_second")]
+    long_prompt = next((r for r in runs if r["prompt"] == "summary"), runs[0] if runs else {})
+    ttft, ptok = long_prompt.get("time_to_first_token_s"), long_prompt.get("prompt_tokens")
+    return {"tokens_per_second": sum(tps) / len(tps) if tps else None,
+            "time_to_first_token_s": ttft,
+            "prompt_tokens_per_second": (ptok / ttft) if ptok and ttft else None,
+            "runs": runs}
+
+
+def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256):
+    """Benchmark the same model under each config text in `sides` ({label: text or None}).
+
+    Each config is written to LM Studio's per-model file in turn and the model is loaded
+    exactly as LM Studio would load it (only the context is pinned to a test size). The
+    caller must restore the live file afterwards.
+    """
+    if not status()["installed"]:
+        raise RuntimeError("The LM Studio SDK isn't installed.")
+    lms = importlib.import_module("lmstudio")
+    host = _api_host(lmstudio_url)
+    out = {}
+    for label, text in sides.items():
+        transport.call("unload", identifier=BENCH_ID)
+        transport.call("write", files={rel: text})
+        transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context)
+        try:
+            out[label] = summarize_runs(_runs(lms, host, max_tokens))
+        finally:
+            transport.call("unload", identifier=BENCH_ID)
+    return out

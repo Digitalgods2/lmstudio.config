@@ -34,3 +34,25 @@ label { display:block; margin:6px 0; }
 input:not([type=radio]):not([type=checkbox]), select { display:block; width:min(460px,100%); margin-top:3px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:var(--bg); color:var(--ink); font:inherit; }
 dialog { max-width:min(900px,95vw); border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
 dialog pre { max-height:70vh; overflow:auto; white-space:pre-wrap; }
+.mtp { margin-top:10px; padding:10px 12px; border:1px dashed var(--line); border-radius:8px; }
+.mtp p { margin:6px 0; }
+.compare { margin-top:10px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; }
+.compare p { margin:6px 0; }
+/* before/after dumbbell: one blue hue, two shades (validated ordinal pair for light and dark cards) */
+.viz { --v-before:#84b9f3; --v-after:#2370cd; --v-track:#e7e7e7; --v-link:#c2c2c2; margin:8px 0; }
+@media (prefers-color-scheme: dark) { .viz { --v-before:#1757ac; --v-after:#6aabf1; --v-track:#303030; --v-link:#474747; } }
+.viz-legend { display:flex; gap:18px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin-bottom:4px; }
+.viz-legend .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+.dot.before { background:var(--v-before); } .dot.after { background:var(--v-after); }
+.viz-row { display:grid; grid-template-columns:200px 360px 1fr; align-items:center; gap:12px; border-top:1px solid var(--line); padding:2px 0; }
+.viz-label { font-size:14px; } .viz-label small { display:block; color:var(--muted); font-size:12px; }
+.viz-plot svg { display:block; max-width:100%; }
+.viz-track { stroke:var(--v-track); stroke-width:2; }
+.viz-link { stroke:var(--v-link); stroke-width:2; }
+.viz-dot { stroke:var(--card); stroke-width:2; } .viz-dot.before { fill:var(--v-before); } .viz-dot.after { fill:var(--v-after); }
+.viz-hit { fill:transparent; cursor:default; }
+.viz-value { fill:var(--ink); font-size:12px; font-variant-numeric:tabular-nums; }
+.viz-delta { font-size:13px; font-variant-numeric:tabular-nums; }
+.viz-tip { position:absolute; z-index:10; pointer-events:none; white-space:pre-line; background:var(--card); color:var(--ink); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font-size:12px; box-shadow:0 2px 8px rgba(0,0,0,.15); display:none; }
+.viz-tip.on { display:block; }
+@media (max-width:760px) { .viz-row { grid-template-columns:1fr; } }
