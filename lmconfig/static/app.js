@@ -29,11 +29,37 @@ async function api(path, body) {
 }
 
 function status(msg, cls) { const s = $("#status"); s.textContent = msg || ""; s.className = cls || "muted"; }
+// Work in progress: a spinner and elapsed time on the button, and a spinner in the header
+// for as long as anything is running.
+let running = 0;
+function activity(delta) {
+  running += delta;
+  $("#activity").classList.toggle("hidden", running === 0);
+  document.querySelector("main").setAttribute("aria-busy", running > 0 ? "true" : "false");
+}
 async function busy(btn, label, fn) {
-  const old = btn.textContent; btn.disabled = true; btn.textContent = label;
+  const old = btn.textContent;
+  const text = document.createTextNode(label);
+  const started = Date.now();
+  const tick = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    if (s >= 2) text.textContent = `${label} ${s}s`;
+  }, 1000);
+  btn.disabled = true;
+  btn.classList.add("working");
+  btn.replaceChildren(h("span", { class: "spinner", "aria-hidden": "true" }), text);
+  activity(+1);
+  status(label);  // the task may replace this with something more specific
   try { return await fn(); }
   catch (e) { status(e.message, "bad-text"); }
-  finally { btn.disabled = false; btn.textContent = old; }
+  finally {
+    clearInterval(tick);
+    activity(-1);
+    if ($("#status").textContent === label) status("");
+    btn.classList.remove("working");
+    btn.disabled = false;
+    btn.textContent = old;
+  }
 }
 const gib = (n) => n == null ? "?" : (n / GIB).toFixed(1) + " GiB";
 const tok = (n) => n == null ? "default" : n >= 1024 ? (n / 1024).toLocaleString() + "K" : String(n);
@@ -167,7 +193,11 @@ async function setMtp(v, enabled) {
   } catch (e) { status(e.message, "bad-text"); }
 }
 
-async function rescan() { scan = await api("/api/scan", {}); renderModels(); }
+async function rescan() {
+  activity(+1);
+  try { scan = await api("/api/scan", {}); renderModels(); }
+  finally { activity(-1); }
+}
 
 // ---------------------------------------------------------------- before / after comparison
 const SVG_NS = "http://www.w3.org/2000/svg";
