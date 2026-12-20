@@ -447,22 +447,22 @@ class MachineIdentityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             app = server.App(d)
             h = app.history
-            h.record("go@mac.local", "apply", [{"rel": "a.json", "model_key": "k", "before": "1", "after": "2"}])
-            h.add_benchmark("go@mac.local", "a.json", "compare", {"x": 1})
-            h.set_mtp("go@mac.local", "a.json", True, "by name")
-            h.set_mtp("go@10.0.0.5", "a.json", False, "by ip")
+            h.record("user@mac.local", "apply", [{"rel": "a.json", "model_key": "k", "before": "1", "after": "2"}])
+            h.add_benchmark("user@mac.local", "a.json", "compare", {"x": 1})
+            h.set_mtp("user@mac.local", "a.json", True, "by name")
+            h.set_mtp("user@10.0.0.5", "a.json", False, "by ip")
             seen = []
-            for target in ("go@10.0.0.5", "go@mac.local"):
+            for target in ("user@10.0.0.5", "user@mac.local"):
                 t = transport.SSHTransport(target)
-                with mock.patch.object(transport.SSHTransport, "call", return_value={"hostname": "Mac.local", "user": "go"}) as call:
+                with mock.patch.object(transport.SSHTransport, "call", return_value={"hostname": "Mac.local", "user": "user"}) as call:
                     seen.append(app._machine(t))
                     app._machine(t)  # cached: asked once per address
                     self.assertEqual(call.call_count, 1)
-            self.assertEqual(seen, ["go@mac", "go@mac"])
-            self.assertEqual({s["target"] for s in h.snapshots()}, {"go@mac"})
-            self.assertIn("a.json", h.latest_benchmarks("go@mac", "compare"))
-            self.assertEqual(len(h.mtp_prefs("go@mac")), 1)  # one choice kept, no duplicates
-            self.assertEqual(h.mtp_prefs("go@10.0.0.5"), {})
+            self.assertEqual(seen, ["user@mac", "user@mac"])
+            self.assertEqual({s["target"] for s in h.snapshots()}, {"user@mac"})
+            self.assertIn("a.json", h.latest_benchmarks("user@mac", "compare"))
+            self.assertEqual(len(h.mtp_prefs("user@mac")), 1)  # one choice kept, no duplicates
+            self.assertEqual(h.mtp_prefs("user@10.0.0.5"), {})
 
     def test_local_connection_keeps_its_name(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
