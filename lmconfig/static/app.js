@@ -362,10 +362,11 @@ $("#discover").addEventListener("click", (e) => busy(e.target, "Searching…", a
 
 async function useServer(f) {
   const s = await api("/api/settings");
-  const patch = { lmstudio_url: f.url, access: f.local ? "local" : "ssh" };
+  const host = f.ssh_host || f.host;  // a name SSH already trusts, which also survives IP changes
+  const patch = { lmstudio_url: f.local ? f.url : `http://${host}:${f.port}`, access: f.local ? "local" : "ssh" };
   if (!f.local) {
     const user = (s.ssh_target.includes("@") ? s.ssh_target.split("@")[0] : "");
-    patch.ssh_target = (user ? user + "@" : "") + f.host;
+    patch.ssh_target = (user ? user + "@" : "") + host;
   }
   await api("/api/settings", patch);
   status(f.local ? "Using LM Studio on this computer." : "Using " + f.url + ". Check the SSH login in Settings, then Test connection.", "good-text");

@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from lmconfig import agent, optimizer, sdk_support, server, transport
+from lmconfig import agent, discovery, optimizer, sdk_support, server, transport
 from lmconfig.db import History
 
 GIB = 1024 ** 3
@@ -180,6 +180,20 @@ class MtpSizingTests(unittest.TestCase):
                 "local_layer_ids": list(range(20)), "mtp": {"num_hidden_layers": 3, "local_layer_ids": [0, 2]}}
         p = optimizer.kv_profile_mlx(arch)
         self.assertEqual(p["mtp_layers"], 1)
+
+
+class StableNameTests(unittest.TestCase):
+    def test_prefers_current_ssh_host_then_mdns_name_then_ip(self):
+        table = {"mac.local": "10.0.0.5", "known-alias": "10.0.0.5", "Mac": "10.0.0.9"}
+
+        def fake(name):
+            if name in table:
+                return table[name]
+            raise OSError("no such host")
+        with mock.patch.object(discovery.socket, "gethostbyname", side_effect=fake):
+            self.assertEqual(discovery.stable_name("10.0.0.5", "Mac", "known-alias"), "known-alias")
+            self.assertEqual(discovery.stable_name("10.0.0.5", "Mac", "elsewhere"), "mac.local")
+            self.assertEqual(discovery.stable_name("10.0.0.7", "Mac"), "10.0.0.7")  # nothing resolves back
 
 
 class MtpDetectionTests(unittest.TestCase):

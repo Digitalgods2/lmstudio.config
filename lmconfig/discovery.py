@@ -71,7 +71,30 @@ def identify(host, port):
     return None
 
 
-def discover(ports=(1234,)):
+def _resolves_to(name, ip):
+    try:
+        return name and socket.gethostbyname(name) == ip
+    except OSError:
+        return False
+
+
+def stable_name(ip, reverse_name=None, preferred=None):
+    """A host name for `ip` that survives DHCP changes and matches how SSH already knows the host.
+
+    Tries the host of the current SSH setting first, then the mDNS name (name.local), then the
+    reverse-lookup name. Falls back to the IP when none of them resolves back to it.
+    """
+    candidates = [preferred]
+    if reverse_name:
+        short = reverse_name.split(".")[0].lower()
+        candidates += [short + ".local", reverse_name]
+    for c in candidates:
+        if c and _resolves_to(c, ip):
+            return c
+    return ip
+
+
+def discover(ports=(1234,), preferred_host=None):
     hosts = candidate_hosts()
     pairs = [(h, p) for h in hosts for p in ports]
     with ThreadPoolExecutor(max_workers=128) as pool:
@@ -83,6 +106,7 @@ def discover(ports=(1234,)):
             f["name"] = socket.gethostbyaddr(f["host"])[0]
         except OSError:
             f["name"] = None
+        f["ssh_host"] = f["host"] if f["local"] else stable_name(f["host"], f["name"], preferred_host)
     # The same local server answers on 127.0.0.1 and on this computer's LAN address: list it once.
     local_ports = {f["port"] for f in found if f["host"] == "127.0.0.1"}
     found = [f for f in found if f["host"] == "127.0.0.1" or not (f["local"] and f["port"] in local_ports)]

@@ -81,7 +81,8 @@ class App:
     # -------------------------------------------------- operations
     def discover(self, _body):
         ports = [int(p) for p in str(self.settings()["discovery_ports"]).replace(",", " ").split() if p.isdigit()]
-        return discovery.discover(ports or [1234])
+        current = self.settings().get("ssh_target") or ""
+        return discovery.discover(ports or [1234], current.split("@")[-1] or None)
 
     def test(self, _body):
         s = self.settings()
