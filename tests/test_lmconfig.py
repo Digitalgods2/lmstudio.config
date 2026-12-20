@@ -1,5 +1,4 @@
 import json
-import json
 import os
 import struct
 import tempfile
@@ -310,6 +309,61 @@ class MtpVerdictTests(unittest.TestCase):
         self.assertFalse(v["recommend"])
 
 
+def gguf_row(key, size, vocab="v1", selected=True, kind="llm"):
+    return {"model_key": key, "type": kind, "variants": [
+        {"concrete": key + ".gguf", "format": "gguf", "weights_bytes": size,
+         "vocab": {"size": 10, "sha256": vocab} if vocab else None, "selected_variant": selected}]}
+
+
+class DraftCandidateTests(unittest.TestCase):
+    def test_pairs_smaller_models_with_the_same_vocabulary(self):
+        rows = [gguf_row("big", 30 * GIB), gguf_row("tiny", 1 * GIB), gguf_row("small", 5 * GIB),
+                gguf_row("other-vocab", 1 * GIB, vocab="v2"), gguf_row("half-plus", 16 * GIB),
+                gguf_row("unselected", 1 * GIB, selected=False),
+                {"model_key": "mlx", "type": "llm", "variants": [{"concrete": "m", "format": "safetensors", "weights_bytes": GIB}]}]
+        optimizer.attach_draft_candidates(rows)
+        big = rows[0]["variants"][0]
+        self.assertEqual([c["model_key"] for c in big["draft_candidates"]], ["tiny", "small"])  # smallest first
+        self.assertIsNone(big["draft_note"])
+        tiny = rows[1]["variants"][0]
+        self.assertEqual(tiny["draft_candidates"], [])  # nothing is small enough to draft for it
+        self.assertEqual(tiny["draft_note"], optimizer.DRAFT_NOTE_NONE)
+        self.assertEqual(rows[-1]["variants"][0]["draft_note"], optimizer.DRAFT_NOTE_MLX)
+
+    def test_unknown_vocabulary_gets_no_candidates(self):
+        rows = [gguf_row("big", 30 * GIB, vocab=None), gguf_row("tiny", GIB, vocab=None)]
+        optimizer.attach_draft_candidates(rows)
+        self.assertEqual(rows[0]["variants"][0]["draft_candidates"], [])
+
+
+class DraftVerdictTests(unittest.TestCase):
+    def test_slower_draft_is_not_recommended(self):
+        v = sdk_support.draft_verdict(runs((67.0, 68.0)), {"small": runs((48.0, 40.0), (230, 280))})
+        self.assertFalse(v["recommend"])
+        self.assertEqual(v["best"], "small")
+        self.assertIn("Leave speculative decoding off", v["explanation"])
+
+    def test_best_of_several_drafts_is_recommended(self):
+        v = sdk_support.draft_verdict(runs((40.0, 40.0)), {"a": runs((42.0, 41.0), (100, 100)),
+                                                          "b": runs((52.0, 50.0), (100, 100))})
+        self.assertTrue(v["recommend"])
+        self.assertEqual(v["best"], "b")
+        self.assertIn("Speculative Decoding", v["explanation"])
+
+    def test_server_benchmarks_only_its_own_candidates(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            variant = {"rel": "a.json", "selected_variant": True, "draft_candidates": [{"model_key": "tiny"}]}
+            app.plan = {"a.json": ("big", "big", variant)}
+            with mock.patch.object(sdk_support, "draft_benchmark", return_value={"explanation": "x"}) as bench:
+                app.benchmark_draft({"rel": "a.json", "draft": "--evil"})
+                self.assertEqual(bench.call_args[0][3], ["tiny"])
+            self.assertIn("a.json", app.history.latest_benchmarks("this computer", "draft"))
+            app.plan["a.json"] = ("big", "big", dict(variant, draft_candidates=[], draft_note="none fit"))
+            with self.assertRaisesRegex(ValueError, "none fit"):
+                app.benchmark_draft({"rel": "a.json"})
+
+
 class LibraryTests(unittest.TestCase):
     def test_hub_model_resolves_to_variant_folders(self):
         probe = {"models": [mlx_model("lmstudio-community/Foo-MLX-4bit", 1), mlx_model("lmstudio-community/Foo-MLX-8bit", 1),
@@ -367,8 +421,22 @@ class AgentTests(unittest.TestCase):
               s("llama.attention.head_count_kv") + struct.pack("<I", 9) + struct.pack("<I", 4) + struct.pack("<Q", 2) + struct.pack("<II", 8, 8)]
         path.write_bytes(b"GGUF" + struct.pack("<I", 3) + struct.pack("<Q", 0) + struct.pack("<Q", len(kv)) + b"".join(kv))
         meta = agent.read_gguf_metadata(path)
+        vocab = meta.pop("_vocab")
         self.assertEqual(meta, {"general.architecture": "llama", "llama.block_count": 32,
                                 "llama.attention.head_count_kv": [8, 8]})
+        self.assertEqual(vocab["size"], 2)
+        self.assertEqual(len(vocab["sha256"]), 16)
+
+    def test_load_adds_draft_model_flags(self):
+        ok = (0, ["Model loaded successfully in 1.0s."])
+        with mock.patch.object(agent, "_lms_run", return_value=ok) as run:
+            agent.load({"model_key": "big", "identifier": "bench", "mtp": False, "draft": "small"})
+            args = run.call_args[0][0]
+            self.assertIn("--no-speculative-draft-mtp", args)
+            self.assertEqual(args[-3:], ["--speculative-draft-simple", "--speculative-draft-model", "small"])
+            agent.load({"model_key": "big", "identifier": "bench"})
+            self.assertNotIn("--speculative-draft-simple", run.call_args[0][0])
+            self.assertFalse(agent.handle({"op": "load", "model_key": "big", "identifier": "bench", "draft": "--yes"})["ok"])
 
 
 class TransportTests(unittest.TestCase):

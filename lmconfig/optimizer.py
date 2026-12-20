@@ -349,7 +349,7 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
         "proposed_context": _fields(new, "load").get(K_CTX), "kv_quantized": quant,
         "mtp_supported": mtp_supported, "mtp_note": (prof or {}).get("mtp_note"), "mtp_current": load_now.get(K_MTP), "mtp_proposed": _fields(new, "load").get(K_MTP),
         "current_text": current_text, "proposed_text": new_text if changes else current_text,
-        "changes": changes, "warnings": warnings,
+        "changes": changes, "warnings": warnings, "vocab": model.get("vocab"),
     }
 
 
@@ -386,7 +386,39 @@ def plan(probe, settings, estimates=None, mtp_prefs=None):
                 p["selected_variant"] = _is_selected(e, m)
                 row["variants"].append(p)
         out.append(row)
+    attach_draft_candidates(out)
     return out
+
+
+MAX_DRAFT_CANDIDATES = 3
+DRAFT_NOTE_MLX = ("Draft models aren't offered for MLX models: LM Studio's MLX engine refuses them for vision "
+                  "models and for models loaded with more than one parallel prediction.")
+DRAFT_NOTE_NONE = ("No smaller model in your library splits text into the same tokens as this one, "
+                   "so there's no draft model to try.")
+
+
+def attach_draft_candidates(rows):
+    """Pair each GGUF model with smaller GGUF models that can draft tokens for it.
+
+    A draft model must use the identical vocabulary (LM Studio checks this), be at most half
+    the size (a bigger one can't save time), and be its model's selected variant, because
+    LM Studio loads a draft model by its key.
+    """
+    pool = [(row["model_key"], v) for row in rows if row.get("type") == "llm"
+            for v in row["variants"] if v.get("format") == "gguf" and v.get("vocab") and v.get("selected_variant")]
+    for row in rows:
+        for v in row["variants"]:
+            if v.get("format") != "gguf":
+                v["draft_candidates"], v["draft_note"] = [], DRAFT_NOTE_MLX
+                continue
+            found = sorted(({"model_key": key, "concrete": d["concrete"], "weights_bytes": d["weights_bytes"]}
+                            for key, d in pool
+                            if key != row["model_key"] and v.get("vocab")
+                            and d["vocab"]["sha256"] == v["vocab"]["sha256"]
+                            and d["weights_bytes"] * 2 <= v["weights_bytes"]),
+                           key=lambda c: c["weights_bytes"])
+            v["draft_candidates"] = found[:MAX_DRAFT_CANDIDATES]
+            v["draft_note"] = None if found else DRAFT_NOTE_NONE
 
 
 def _is_selected(entry, model):

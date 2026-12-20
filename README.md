@@ -23,6 +23,7 @@ It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the co
 | **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK; if it isn't installed, the app offers to install it and installs only after you confirm. |
 | **Compare before vs after** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
 | **Draft MTP** (optional) | For models with multi-token-prediction layers, measures speed with Draft MTP off and on, and lets you turn it on only if it actually helps on your machine. |
+| **Draft models** (optional) | Finds smaller models in your library that can draft tokens for a bigger one (same vocabulary), and measures whether any of them actually speeds it up. |
 
 ### How settings are chosen
 
@@ -167,6 +168,16 @@ Some models ship small extra layers that draft several tokens at once, which the
 
 For example, on an M5 Pro Mac mini, a Qwen 4 35B-A3B GGUF ran 8% faster with MTP (43% of drafts accepted), while Inkling 2 Mini (MLX) produced no draft tokens at all, so MTP did nothing for it on that runtime.
 
+### Draft models (speculative decoding)
+
+A small model that uses exactly the same vocabulary can guess the next few tokens, which the big model then checks in one step. The app finds these pairs for you:
+
+- For every GGUF model it fingerprints the vocabulary and lists library models with the identical vocabulary that are at most half its size (LM Studio loads a draft model by its key, so only each model's selected variant counts).
+- **Benchmark draft models** loads the model alone, then with each compatible draft (up to three), at 8K context with Draft MTP off, runs the same two prompts, and reports the speed change and how many drafted tokens were accepted. It changes no settings.
+- A draft model is recommended only if generation got at least 5% faster. To use it, pick it under Speculative Decoding in LM Studio's settings for that model.
+
+Draft models help most when the big model is dense and slow per token. For example, on an M5 Pro Mac mini, Qwen 3.5 0.8B made Qwen 4 35B-A3B about 30% *slower*: that model only uses about 3B of its weights per token, so the draft costs nearly as much as it saves. MLX models aren't offered draft models, because LM Studio's MLX engine refuses them for vision models and for models loaded with more than one parallel prediction.
+
 ## Settings reference
 
 | Setting | Default | Meaning |
@@ -198,6 +209,7 @@ For example, on an M5 Pro Mac mini, a Qwen 4 35B-A3B GGUF ran 8% faster with MTP
 - **Unusual architectures** (for example looped-layer models) are estimated conservatively and marked *low confidence* in the UI.
 - **Only the selected variant can be benchmarked.** When a model has several variants (for example 4-bit and 8-bit), LM Studio's `lms load` and SDK always load the one selected in **My Models**. The app configures every variant, but to benchmark another one, select it in LM Studio first and scan again.
 - **Draft MTP** is never turned on automatically: you choose it after benchmarking.
+- **Draft models** are benchmarked for GGUF models only, and the app doesn't set them: you pick one in LM Studio if the benchmark recommends it.
 - **Comparisons briefly swap the settings file.** While a comparison runs (about a minute), don't load that model in LM Studio yourself, or it may pick up the "before" settings.
 
 ## Development
@@ -215,7 +227,7 @@ lmconfig/
   optimizer.py    KV-cache model and per-model proposals
   discovery.py    LM Studio finder
   db.py           SQLite snapshot history
-  sdk_support.py  SDK detection, install, benchmarks, Draft MTP and before/after comparisons
+  sdk_support.py  SDK detection, install, benchmarks, Draft MTP, draft models and before/after comparisons
   server.py       local web server and JSON API
   static/         the web UI (HTML, CSS, JS)
 run.bat / run.sh  launchers

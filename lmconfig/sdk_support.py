@@ -115,6 +115,11 @@ def _runs(lms, host, max_tokens):
 
 def mtp_verdict(off, on):
     """Compare runs without and with Draft MTP; recommend MTP only for a clear, real gain."""
+    return speculative_verdict(off, on, "MTP")
+
+
+def speculative_verdict(off, on, name):
+    """Compare runs without and with a drafting method; recommend it only for a clear, real gain."""
     def mean_tps(runs):
         vals = [r["tokens_per_second"] for r in runs if r.get("tokens_per_second")]
         return sum(vals) / len(vals) if vals else None
@@ -127,15 +132,17 @@ def mtp_verdict(off, on):
                   for a, b in zip(off, on) if a.get("tokens_per_second") and b.get("tokens_per_second")}
     recommend = bool(engaged and speedup is not None and speedup >= MTP_MIN_SPEEDUP)
     if not engaged:
-        why = "MTP did not engage: LM Studio produced no draft tokens for this model and runtime."
+        why = "%s did not engage: LM Studio produced no draft tokens for this model and runtime." % name
     elif speedup is None:
         why = "Couldn't measure speed."
     elif recommend:
-        why = "MTP made generation %.0f%% faster (%.1f to %.1f tokens/s), with %.0f%% of drafted tokens accepted." % (
-            speedup * 100, off_tps, on_tps, 100.0 * accepted / drafted)
+        why = "%s made generation %.0f%% faster (%.1f to %.1f tokens/s), with %.0f%% of drafted tokens accepted." % (
+            name, speedup * 100, off_tps, on_tps, 100.0 * accepted / drafted)
+    elif speedup < 0:
+        why = "%s made generation %.0f%% slower (%.1f to %.1f tokens/s)." % (name, -speedup * 100, off_tps, on_tps)
     else:
-        why = "MTP changed speed by %+.1f%% (%.1f to %.1f tokens/s), below the %d%% needed to be worth it." % (
-            speedup * 100, off_tps, on_tps, MTP_MIN_SPEEDUP * 100)
+        why = "%s changed speed by %+.1f%% (%.1f to %.1f tokens/s), below the %d%% needed to be worth it." % (
+            name, speedup * 100, off_tps, on_tps, MTP_MIN_SPEEDUP * 100)
     return {"off_tokens_per_second": off_tps, "on_tokens_per_second": on_tps, "speedup": speedup,
             "per_prompt_speedup": per_prompt, "engaged": engaged, "acceptance_rate": (accepted / drafted) if drafted else None,
             "recommend": recommend, "explanation": why}
@@ -156,6 +163,41 @@ def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=25
         finally:
             transport.call("unload", identifier=BENCH_ID)
     return dict(mtp_verdict(results["off"], results["on"]), runs=results, model_key=load_key, context=context)
+
+
+def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max_tokens=256):
+    """Time the model alone, then with each draft model, all with Draft MTP off."""
+    if not status()["installed"]:
+        raise RuntimeError("The LM Studio SDK isn't installed.")
+    lms = importlib.import_module("lmstudio")
+    host = _api_host(lmstudio_url)
+    runs = {}
+    for draft in [None] + list(drafts):
+        transport.call("unload", identifier=BENCH_ID)
+        transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=False, draft=draft)
+        try:
+            runs[draft or ""] = _runs(lms, host, max_tokens)
+        finally:
+            transport.call("unload", identifier=BENCH_ID)
+    return dict(draft_verdict(runs[""], {d: runs[d] for d in drafts}), model_key=load_key, context=context)
+
+
+def draft_verdict(baseline, by_draft):
+    """Verdict for each draft model, and which one (if any) is worth using."""
+    results = {d: dict(speculative_verdict(baseline, r, "Draft model %s" % d), runs=r) for d, r in by_draft.items()}
+    measured = [d for d in results if results[d]["speedup"] is not None]
+    best = max(measured, key=lambda d: results[d]["speedup"], default=None)
+    recommend = bool(best and results[best]["recommend"])
+    if best is None:
+        why = "Couldn't measure speed."
+    elif recommend:
+        why = results[best]["explanation"] + " Pick it under Speculative Decoding in LM Studio's settings for this model."
+    elif len(results) == 1:
+        why = results[best]["explanation"] + " Leave speculative decoding off for this model."
+    else:
+        why = "No draft model sped this model up. The best, %s, changed speed by %+.1f%%." % (
+            best, results[best]["speedup"] * 100)
+    return {"baseline_runs": baseline, "drafts": results, "best": best, "recommend": recommend, "explanation": why}
 
 
 def summarize_runs(runs):

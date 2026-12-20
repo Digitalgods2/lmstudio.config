@@ -135,6 +135,8 @@ function variantBlock(row, v) {
   }
   if (v.mtp_supported) block.append(mtpBlock(v));
   else if (v.mtp_note) block.append(h("p", { class: "muted" }, "Draft MTP isn't available: " + v.mtp_note));
+  if (v.draft_candidates?.length || v.draft_benchmark) block.append(draftBlock(v));
+  else if (v.draft_note) block.append(h("p", { class: "muted" }, v.draft_note));
   block.append(compareBlock(v));
   block.append(h("div", { class: "bar" },
     h("button", { title: "Show the JSON settings file LM Studio has saved for this model right now.", onclick: () => viewText("Current: " + v.rel, v.current_text) }, "View current file"),
@@ -173,6 +175,47 @@ function mtpBlock(v) {
     state !== true && h("button", { class: b?.recommend ? "primary" : "", title: "Add Draft MTP to this model's proposed settings (context is re-sized for its extra memory). Written when you click Apply selected.", onclick: () => setMtp(v, true) }, "Use MTP"),
     state !== false && h("button", { title: "Set Draft MTP off in this model's proposed settings. Written when you click Apply selected.", onclick: () => setMtp(v, false) }, "Turn MTP off")));
   return box;
+}
+
+function draftBlock(v) {
+  const b = v.draft_benchmark, names = (v.draft_candidates || []).map((c) => `${c.model_key} (${gib(c.weights_bytes)})`);
+  const box = h("div", { class: "mtp" },
+    h("div", { class: "row" }, h("b", {}, "Draft model (speculative decoding)"),
+      b && h("span", { class: "pill" + (b.recommend ? " good" : "") }, b.recommend ? "worth using: " + b.best : "not worth using")));
+  box.append(h("p", { class: "muted" }, names.length
+    ? `A smaller model with the same vocabulary guesses tokens ahead and this model checks them. Compatible: ${names.join(", ")}.`
+    : "The draft models measured earlier are no longer in your library."));
+  if (b) {
+    box.append(h("p", { class: b.recommend ? "good-text" : "muted" }, b.explanation));
+    const rows = [];
+    for (const [draft, d] of Object.entries(b.drafts || {}))
+      (b.baseline_runs || []).forEach((r, i) => {
+        const on = d.runs?.[i] || {};
+        rows.push(h("tr", {}, h("td", {}, h("code", {}, draft)), h("td", {}, r.prompt), h("td", {}, `${r.tokens_per_second?.toFixed(1)} tok/s`),
+          h("td", {}, `${on.tokens_per_second?.toFixed(1)} tok/s` + (on.draft_tokens ? ` · ${on.accepted_draft_tokens}/${on.draft_tokens} drafts accepted` : "")),
+          h("td", {}, pct(d.per_prompt_speedup?.[r.prompt]))));
+      });
+    box.append(h("table", {}, h("tr", {}, h("th", {}, "Draft model"), h("th", {}, "Prompt"), h("th", {}, "Alone"), h("th", {}, "With draft"), h("th", {}, "Change")), rows));
+    box.append(h("p", { class: "muted" }, `Measured ${new Date(b.measured_at).toLocaleString()} at ${tok(b.context)} context, Draft MTP off.`));
+  }
+  if (names.length) box.append(h("div", { class: "bar" },
+    h("button", { title: v.selected_variant ? "Load this model alone, then with each compatible draft model (Draft MTP off), run the same two prompts each time, and compare tokens per second. Unloads afterwards. Changes no settings." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.",
+      disabled: !v.selected_variant, onclick: (e) => runDraftBenchmark(e.target, v) }, b ? "Benchmark draft models again" : "Benchmark draft models")));
+  return box;
+}
+
+async function runDraftBenchmark(btn, v) {
+  const s = await api("/api/sdk");
+  if (!s.installed && !(await installSdk(btn))) return;
+  const n = v.draft_candidates.length;
+  const extra = Math.max(...v.draft_candidates.map((c) => c.weights_bytes));
+  if (!confirm(`Benchmark draft models for ${v.concrete}?\n\nThe model is loaded ${n + 1} times at 8K context (alone, then with ${n === 1 ? "the draft model" : "each of " + n + " draft models"}), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes + extra)} of free memory. No settings are changed.`)) return;
+  await busy(btn, "Benchmarking draft models…", async () => {
+    status("Benchmarking draft models for " + v.concrete + "…");
+    const r = await api("/api/benchmark/draft", { rel: v.rel });
+    status(r.explanation, r.recommend ? "good-text" : "muted");
+    await rescan();
+  });
 }
 
 async function runMtpBenchmark(btn, v) {

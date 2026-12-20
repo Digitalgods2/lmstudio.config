@@ -149,11 +149,13 @@ class App:
         mtp_runs = self.history.latest_benchmarks(tid, "mtp")
         compare_runs = self.history.latest_benchmarks(tid, "compare")
         speed_runs = self.history.latest_benchmarks(tid, "speed")
+        draft_runs = self.history.latest_benchmarks(tid, "draft")
         for row in rows:
             for v in row["variants"]:
                 v["mtp_benchmark"] = mtp_runs.get(v["rel"])
                 v["speed_benchmark"] = speed_runs.get(v["rel"])
                 v["comparison"] = compare_runs.get(v["rel"])
+                v["draft_benchmark"] = draft_runs.get(v["rel"])
         lib = {i["entry"].get("modelKey"): i["entry"] for i in optimizer.resolve_library(probe)}
         with self.lock:
             self.plan = {}
@@ -257,6 +259,17 @@ class App:
         self.history.add_benchmark(tid, variant["rel"], "mtp", result)
         return result
 
+    def benchmark_draft(self, body):
+        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        drafts = [c["model_key"] for c in variant.get("draft_candidates") or []]  # never keys from the request
+        if not drafts:
+            raise ValueError(variant.get("draft_note") or "No compatible draft model.")
+        t = self.transport()
+        tid = self._machine(t)
+        result = sdk_support.draft_benchmark(t, self.settings()["lmstudio_url"], load_key, drafts)
+        self.history.add_benchmark(tid, variant["rel"], "draft", result)
+        return result
+
     def _compare_sides(self, t, variant, live):
         """Pick the 'before' and 'after' config texts for a comparison."""
         tid = self._machine(t)
@@ -322,7 +335,8 @@ POST_ROUTES = {"/api/settings": lambda app, b: app.save_settings(b), "/api/disco
                "/api/test": App.test, "/api/scan": App.scan, "/api/apply": App.apply,
                "/api/backup": App.backup, "/api/restore": App.restore,
                "/api/sdk/install": App.sdk_install, "/api/benchmark": App.benchmark,
-               "/api/benchmark/mtp": App.benchmark_mtp, "/api/mtp": App.set_mtp,
+               "/api/benchmark/mtp": App.benchmark_mtp, "/api/benchmark/draft": App.benchmark_draft,
+               "/api/mtp": App.set_mtp,
                "/api/compare": App.compare}
 
 

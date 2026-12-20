@@ -5,6 +5,7 @@ on this computer) or pipes this file into `python3 -` over SSH (LM Studio on
 another computer). Each run reads one JSON request and prints one JSON reply
 between the markers below.
 """
+import hashlib
 import json
 import os
 import platform
@@ -130,6 +131,18 @@ def read_gguf_metadata(path, max_array=1024):
         for _ in range(n_kv):
             key = rstr()
             t = struct.unpack("<I", f.read(4))[0]
+            if key == "tokenizer.ggml.tokens" and t == 9:
+                # Fingerprint the vocabulary: a draft model must split text into the same tokens.
+                et = struct.unpack("<I", f.read(4))[0]
+                n = struct.unpack("<Q", f.read(8))[0]
+                if et == 8:
+                    h = hashlib.sha256()
+                    for _ in range(n):
+                        raw = f.read(8)
+                        h.update(raw + f.read(struct.unpack("<Q", raw)[0]))
+                    meta["_vocab"] = {"size": n, "sha256": h.hexdigest()[:16]}
+                    continue
+                f.seek(-12, 1)  # not a string array: read it the normal way
             keep = not key.startswith("tokenizer.") or key == "tokenizer.chat_template"
             val = rval(t, keep and key != "tokenizer.chat_template")
             if val is not None:
@@ -239,6 +252,7 @@ def scan_models(root):
                          "mmproj": [p.name for p in mm], "mmproj_bytes": [p.stat().st_size for p in mm]}
                 try:
                     entry["gguf"] = read_gguf_metadata(g)
+                    entry["vocab"] = entry["gguf"].pop("_vocab", None)
                 except Exception as e:
                     entry["error"] = "gguf header: %s" % e
                 models.append(entry)
@@ -394,7 +408,7 @@ def _lms_run(args, timeout):
 
 
 def load(req):
-    """Load a model under a temporary identifier, with Draft MTP explicitly on or off."""
+    """Load a model under a temporary identifier, optionally with Draft MTP on/off and a draft model."""
     key, ident = str(req["model_key"]), str(req["identifier"])
     if key.startswith("-") or not _IDENT_RE.match(ident):
         raise ValueError("bad model key or identifier")
@@ -402,6 +416,11 @@ def load(req):
             "--ttl", str(int(req.get("ttl", 900)))]
     if req.get("mtp") is not None:  # None: leave Draft MTP to the model's saved settings
         args.append("--speculative-draft-mtp" if req["mtp"] else "--no-speculative-draft-mtp")
+    if req.get("draft"):  # a separate, smaller model that drafts tokens for this one
+        draft = str(req["draft"])
+        if draft.startswith("-"):
+            raise ValueError("bad draft model key")
+        args += ["--speculative-draft-simple", "--speculative-draft-model", draft]
     code, lines = _lms_run(args, timeout=900)
     if code != 0 or not any("loaded successfully" in l.lower() for l in lines):
         detail = [l for l in lines if not l.startswith(("lms ", "To ", "$"))][:2]
