@@ -84,3 +84,5 @@ dialog pre { max-height:70vh; overflow:auto; white-space:pre-wrap; }
 button.working { opacity:1; cursor:progress; }
 @keyframes spin { to { transform:rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration:2.4s; } }
+.summary td.num, .summary th.num { text-align:right; white-space:nowrap; } .summary .small { font-size:13px; font-weight:400; }
+.summary a { color:var(--link); font-weight:600; }

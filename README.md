@@ -143,6 +143,8 @@ LM Studio's HTTP API can list and load models, but it can't save a model's defau
 
 **Benchmark** loads a second copy of the model while it runs, so make sure there's room for it next to anything already loaded.
 
+The **Speed summary** at the top of the Models page shows each model's newest measured generation speed at its current settings, what Draft MTP and draft models did for it, and the next thing worth trying. Click a model's name to jump to its card.
+
 Hover over any button, option or field to see what it does.
 
 ### Before vs after

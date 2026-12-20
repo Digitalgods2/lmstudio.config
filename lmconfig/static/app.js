@@ -88,9 +88,75 @@ function renderModels() {
   const m = scan.memory;
   $("#scan-summary").textContent = `${scan.host.hostname} · ${gib(m.total_bytes)} RAM${m.unified ? " (unified)" : ""} · budget ${gib(scan.budget_bytes)} (${scan.budget_why})`;
   if (!scan.host.downloads_mounted) box.append(h("p", { class: "warn-text" }, `Models folder ${scan.host.downloads_folder} isn't available (external drive not mounted?).`));
-  for (const row of scan.models) box.append(modelCard(row));
+  box.append(speedSummary(scan.models));
+  scan.models.forEach((row, i) => { const c = modelCard(row); c.id = "card-" + i; box.append(c); });
   if (scan.orphan_configs.length) box.append(h("p", { class: "muted" }, `Configs for models no longer in the library are left alone: ${scan.orphan_configs.join(", ")}`));
   updateApply();
+}
+
+// ---------------------------------------------------------------- speed summary
+const day = (iso) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const meanTps = (runs) => { const t = (runs || []).map((r) => r.tokens_per_second).filter(Boolean); return t.length ? t.reduce((a, b) => a + b) / t.length : null; };
+
+function latestSpeed(v) {
+  // Newest measurement that matches the model's settings now.
+  const mtpOn = (v.mtp_proposed ?? v.mtp_current) === true, found = [];
+  if (v.speed_benchmark) found.push([v.speed_benchmark.measured_at, v.speed_benchmark.tokens_per_second, "speed test"]);
+  const c = v.comparison;
+  if (c && c.after.label.startsWith("Current")) found.push([c.measured_at, c.after.tokens_per_second, "before/after test"]);
+  const m = v.mtp_benchmark;
+  if (m) found.push([m.measured_at, mtpOn ? m.on_tokens_per_second : m.off_tokens_per_second, "MTP test"]);
+  const d = v.draft_benchmark;
+  if (d && !mtpOn) found.push([d.measured_at, meanTps(d.baseline_runs), "draft-model test"]);
+  return found.filter((f) => f[1]).sort((a, b) => b[0].localeCompare(a[0]))[0];
+}
+
+function mtpCell(v) {
+  const m = v.mtp_benchmark, on = (v.mtp_proposed ?? v.mtp_current) === true;
+  if (m && !m.engaged) return ["no effect: no drafts produced", ""];
+  if (m) return [`${pct(m.speedup)} · ${on ? "on" : "off"}`, m.recommend && on ? "good-text" : ""];
+  if (v.mtp_supported) return ["not tested", "warn-text"];
+  if (v.mtp_note) return ["layers missing from these files", ""];
+  return ["not supported", "muted"];
+}
+
+function draftCell(v) {
+  const d = v.draft_benchmark;
+  if (d?.best) return [`${pct(d.drafts[d.best].speedup)} with ${d.best}`, d.recommend ? "good-text" : ""];
+  if (v.draft_candidates?.length) return [`not tested (${v.draft_candidates.length} compatible)`, "warn-text"];
+  return [v.format === "gguf" ? "no compatible model" : "not offered for MLX", "muted"];
+}
+
+function nextStep(v, speed) {
+  const m = v.mtp_benchmark, d = v.draft_benchmark, on = (v.mtp_proposed ?? v.mtp_current) === true;
+  if (!speed) return v.selected_variant ? "Click Benchmark on its card to measure it." : "Select this variant in LM Studio to measure it.";
+  if (v.mtp_supported && !m) return "Click Benchmark MTP on its card.";
+  if (m?.recommend && !on) return `Click Use MTP on its card (${pct(m.speedup)} measured).`;
+  if (v.draft_candidates?.length && !d) return "Click Benchmark draft models on its card.";
+  if (d?.recommend) return `Pick ${d.best} under Speculative Decoding in LM Studio.`;
+  if (v.format !== "gguf" && (v.mtp_note || (m && !m.engaged)))
+    return "LM Studio's MLX engine can't run this model's MTP layers. A GGUF build that includes them could.";
+  return "Nothing more to try with these files.";
+}
+
+function speedSummary(rows) {
+  const body = [];
+  rows.forEach((row, i) => {
+    if (row.type !== "llm" || !row.variants.length) return;
+    const v = row.variants.find((x) => x.selected_variant) || row.variants[0];
+    const speed = latestSpeed(v), [mt, mc] = mtpCell(v), [dt, dc] = draftCell(v);
+    body.push(h("tr", {},
+      h("td", {}, h("a", { href: "#card-" + i, title: "Jump to this model's card, where its benchmarks and settings are.",
+        onclick: (e) => { e.preventDefault(); $("#card-" + i).scrollIntoView({ behavior: "smooth" }); } }, row.display_name),
+        " ", h("span", { class: "pill" }, v.format === "gguf" ? "GGUF" : "MLX")),
+      h("td", { class: "num" }, speed ? h("b", {}, speed[1].toFixed(1)) : h("span", { class: "warn-text" }, "not measured"),
+        speed && h("div", { class: "muted small" }, `${speed[2]}, ${day(speed[0])}`)),
+      h("td", { class: mc }, mt), h("td", { class: dc }, dt), h("td", {}, nextStep(v, speed))));
+  });
+  return h("div", { class: "card summary" },
+    h("h3", {}, "Speed summary"),
+    h("p", { class: "muted" }, "Generation speed in tokens per second from each model's newest benchmark at its current settings, and what was tried to raise it. Changes are measured against the model running alone."),
+    h("table", {}, h("tr", {}, h("th", {}, "Model"), h("th", { class: "num" }, "Tokens/s"), h("th", {}, "Draft MTP"), h("th", {}, "Draft model"), h("th", {}, "Next step")), body));
 }
 
 function modelCard(row) {
