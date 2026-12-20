@@ -81,10 +81,15 @@ def kv_profile_mlx(arch):
     if arch.get("attention_k_eq_v"):
         notes.append("keys and values may share storage; counted twice to stay safe")
     mtp = arch.get("mtp")
-    mtp_layers = None
-    if mtp:  # extra full-attention layers that only run with Draft MTP
+    mtp_layers = mtp_note = None
+    if mtp and arch.get("mtp_weights") is False:
+        n = int(mtp.get("num_hidden_layers") or 0)
+        mtp_note = ("the model declares %d MTP layer%s, but this download doesn't include %s weights, "
+                    "so Draft MTP can't run. LM Studio runs Draft MTP through its GGUF (llama.cpp) engine, "
+                    "so a GGUF build of this model that keeps the MTP layers is the way to get it." % (n, "" if n == 1 else "s", "its" if n == 1 else "their"))
+    elif mtp:  # extra full-attention layers that only run with Draft MTP
         mtp_layers = max(0, int(mtp.get("num_hidden_layers") or 0) - len(mtp.get("local_layer_ids") or []))
-    return {"per_token": per, "fixed": fixed, "conf": conf, "notes": notes,
+    return {"per_token": per, "fixed": fixed, "conf": conf, "notes": notes, "mtp_note": mtp_note,
             "mtp_layers": mtp_layers, "per_layer": full_kvh * full_hd * 2 * 2, "full_layers": full * loop}
 
 
@@ -323,7 +328,7 @@ def propose(model, entry, current_text, memory, settings, estimate=None, is_hub=
         "kv_notes": (prof or {}).get("notes", []), "budget_bytes": budget, "overhead_bytes": overhead,
         "model_max_context": model_max, "current_context": load_now.get(K_CTX),
         "proposed_context": _fields(new, "load").get(K_CTX), "kv_quantized": quant,
-        "mtp_supported": mtp_supported, "mtp_current": load_now.get(K_MTP), "mtp_proposed": _fields(new, "load").get(K_MTP),
+        "mtp_supported": mtp_supported, "mtp_note": (prof or {}).get("mtp_note"), "mtp_current": load_now.get(K_MTP), "mtp_proposed": _fields(new, "load").get(K_MTP),
         "current_text": current_text, "proposed_text": new_text if changes else current_text,
         "changes": changes, "warnings": warnings,
     }

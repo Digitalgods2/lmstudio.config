@@ -150,7 +150,36 @@ _ARCH_KEYS = ("model_type", "num_hidden_layers", "num_attention_heads", "num_key
               "rope_scaling", "num_nextn_predict_layers")
 
 
-def _mlx_arch(cfg):
+_MTP_TENSOR_RE = re.compile(r"(^|\.)(mtp|nextn)", re.I)
+
+
+def _safetensor_names(d):
+    """Tensor names of a safetensors model, from the index file or each file's header."""
+    idx = d / "model.safetensors.index.json"
+    if idx.is_file():
+        return list(json.loads(idx.read_text("utf-8")).get("weight_map", {}))
+    names = []
+    for f in d.glob("*.safetensors"):
+        with open(f, "rb") as fh:
+            n = struct.unpack("<Q", fh.read(8))[0]
+            if n > 100 * 1024 * 1024:
+                raise ValueError("implausible safetensors header in %s" % f.name)
+            names += [k for k in json.loads(fh.read(n)) if k != "__metadata__"]
+    return names
+
+
+def _mtp_weights_present(names, layers):
+    """MTP layers are stored under an mtp/nextn prefix, or as extra layers past the normal count."""
+    for k in names:
+        if _MTP_TENSOR_RE.search(k):
+            return True
+        m = re.search(r"\blayers\.(\d+)\.", k)
+        if m and layers and int(m.group(1)) >= layers and "vision" not in k and "visual" not in k:
+            return True
+    return False
+
+
+def _mlx_arch(cfg, tensor_names=None):
     text = cfg.get("text_config") or cfg.get("llm_config") or cfg
     arch = {k: text[k] for k in _ARCH_KEYS if k in text}
     arch["architectures"] = cfg.get("architectures")
@@ -163,6 +192,11 @@ def _mlx_arch(cfg):
         arch["mtp"] = {"num_hidden_layers": mtp.get("num_hidden_layers"),
                        "local_layer_ids": mtp.get("local_layer_ids"),
                        "target_layer_ids": mtp.get("target_layer_ids")}
+    elif text.get("mtp_num_hidden_layers") or text.get("num_nextn_predict_layers"):  # Qwen 3.5+/DeepSeek style
+        arch["mtp"] = {"num_hidden_layers": int(text.get("mtp_num_hidden_layers") or text.get("num_nextn_predict_layers")),
+                       "local_layer_ids": [], "target_layer_ids": None}
+    if "mtp" in arch and tensor_names is not None:
+        arch["mtp_weights"] = _mtp_weights_present(tensor_names, text.get("num_hidden_layers"))
     return arch
 
 
@@ -189,7 +223,12 @@ def scan_models(root):
         if (d / "config.json").is_file() and any(p.suffix == ".safetensors" for p in files):
             entry = {"rel": rel, "format": "safetensors", "size_bytes": _dir_size(d)}
             try:
-                entry["arch"] = _mlx_arch(json.loads((d / "config.json").read_text("utf-8")))
+                cfg = json.loads((d / "config.json").read_text("utf-8"))
+                try:
+                    names = _safetensor_names(d)
+                except Exception:
+                    names = None  # can't tell; MTP is offered and the benchmark decides
+                entry["arch"] = _mlx_arch(cfg, names)
             except Exception as e:  # keep the model, report the problem
                 entry["error"] = "config.json: %s" % e
             models.append(entry)

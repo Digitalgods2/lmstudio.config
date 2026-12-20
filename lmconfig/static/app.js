@@ -106,6 +106,7 @@ function variantBlock(row, v) {
       v.changes.map((c) => h("tr", {}, h("td", {}, h("code", {}, c.key)), h("td", {}, show(c.old)), h("td", {}, show(c.new)), h("td", { class: "muted" }, c.reason)))));
   }
   if (v.mtp_supported) block.append(mtpBlock(v));
+  else if (v.mtp_note) block.append(h("p", { class: "muted" }, "Draft MTP isn't available: " + v.mtp_note));
   block.append(compareBlock(v));
   block.append(h("div", { class: "bar" },
     h("button", { title: "Show the JSON settings file LM Studio has saved for this model right now.", onclick: () => viewText("Current: " + v.rel, v.current_text) }, "View current file"),

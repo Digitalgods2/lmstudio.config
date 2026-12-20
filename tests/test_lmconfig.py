@@ -182,6 +182,45 @@ class MtpSizingTests(unittest.TestCase):
         self.assertEqual(p["mtp_layers"], 1)
 
 
+class MtpDetectionTests(unittest.TestCase):
+    QWEN = {"text_config": {"num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 2, "head_dim": 64,
+                            "mtp_num_hidden_layers": 1}}
+    BASE = ["language_model.model.layers.%d.self_attn.q_proj.weight" % i for i in range(4)]
+
+    def test_qwen_style_mtp_with_weights_is_offered(self):
+        arch = agent._mlx_arch(self.QWEN, self.BASE + ["mtp.layers.0.self_attn.q_proj.weight"])
+        self.assertTrue(arch["mtp_weights"])
+        p = optimizer.kv_profile_mlx(arch)
+        self.assertEqual(p["mtp_layers"], 1)
+        self.assertIsNone(p["mtp_note"])
+
+    def test_extra_layer_past_the_count_counts_as_mtp(self):  # DeepSeek stores MTP as layer N
+        cfg = {"num_hidden_layers": 4, "num_attention_heads": 8, "num_key_value_heads": 8, "head_dim": 64,
+               "num_nextn_predict_layers": 1}
+        self.assertTrue(agent._mlx_arch(cfg, self.BASE + ["model.layers.4.eh_proj.weight"])["mtp_weights"])
+
+    def test_declared_but_stripped_mtp_is_explained_not_offered(self):
+        cfg = dict(self.QWEN)
+        names = self.BASE + ["vision_tower.layers.9.attn.weight"]  # vision layers don't count
+        arch = agent._mlx_arch(cfg, names)
+        self.assertFalse(arch["mtp_weights"])
+        p = optimizer.kv_profile_mlx(arch)
+        self.assertIsNone(p["mtp_layers"])
+        self.assertIn("doesn't include its weights", p["mtp_note"])
+
+    def test_unknown_weights_still_offer_mtp(self):
+        self.assertEqual(optimizer.kv_profile_mlx(agent._mlx_arch(self.QWEN, None))["mtp_layers"], 1)
+
+    def test_safetensor_names_from_index_and_headers(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            d = Path(d)
+            header = json.dumps({"__metadata__": {}, "a.weight": {}, "mtp.b": {}}).encode()
+            (d / "x.safetensors").write_bytes(struct.pack("<Q", len(header)) + header)
+            self.assertEqual(sorted(agent._safetensor_names(d)), ["a.weight", "mtp.b"])
+            (d / "model.safetensors.index.json").write_text(json.dumps({"weight_map": {"c": "x.safetensors"}}))
+            self.assertEqual(agent._safetensor_names(d), ["c"])
+
+
 def runs(tps, drafts=None):
     return [{"prompt": n, "tokens_per_second": t, "draft_tokens": d, "accepted_draft_tokens": (d or 0) // 2}
             for n, t, d in zip(("summary", "code"), tps, drafts or (None, None))]
