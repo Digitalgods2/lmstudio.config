@@ -8,6 +8,8 @@ Before it changes anything, it saves the previous configuration in a local SQLit
 
 It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the core uses nothing outside the Python standard library.
 
+Free and open source under the [MIT License](LICENSE): use it however you like, but keep the "Copyright (c) 2026 Digital Gods" notice in any copy or project that includes it. See [License](#license).
+
 ---
 
 ## What it does
@@ -288,22 +290,14 @@ run.bat / run.sh  launchers
 
 ## License
 
+lmstudio.config is free and open source under the **MIT License**. The full text is in the [LICENSE](LICENSE) file.
+
 Copyright (c) 2026 Digital Gods
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+In plain terms:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+- **You may** use it, copy it, change it, share it and include it in your own projects, including commercial ones, free of charge.
+- **You must** keep the copyright line above ("Copyright (c) 2026 Digital Gods") and the license text with every copy you share and in any project that includes all or a substantial part of this code, whether you've changed it or not.
+- **No warranty:** the software comes as is, and the authors are not liable for any problem it causes.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+This summary is for convenience. If it differs from the [LICENSE](LICENSE) file, the LICENSE file is what applies.
