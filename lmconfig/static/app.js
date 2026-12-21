@@ -145,10 +145,12 @@ function bestSpeed(v) {
   return Math.max(s || 0, m?.recommend ? m.on_tokens_per_second : 0) || null;
 }
 
+const FASTER_VARIANT_MIN = 0.05;  // same bar as the MTP verdict; above run-to-run noise
+
 function fasterVariant(row, v) {
   const mine = bestSpeed(v);
   const others = row.variants.filter((x) => x !== v && bestSpeed(x)).sort((a, b) => bestSpeed(b) - bestSpeed(a));
-  if (!mine || !others.length || bestSpeed(others[0]) < mine * 1.1) return null;
+  if (!mine || !others.length || bestSpeed(others[0]) < mine * (1 + FASTER_VARIANT_MIN)) return null;
   const o = others[0], mtp = o.mtp_benchmark?.recommend && bestSpeed(o) === o.mtp_benchmark.on_tokens_per_second;
   return `The ${o.format === "gguf" ? "GGUF" : "MLX"} variant ${o.concrete} measured ${bestSpeed(o).toFixed(1)} tokens/s${mtp ? " with Draft MTP" : ""} (${pct(bestSpeed(o) / mine - 1)}). To use it, select it in LM Studio's My Models${mtp ? ", then turn on MTP for it here" : ""}.`;
 }
