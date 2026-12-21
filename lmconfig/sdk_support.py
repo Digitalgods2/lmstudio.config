@@ -62,15 +62,18 @@ def _load_config(variant):
     return out
 
 
-def benchmark(lmstudio_url, model_key, variant, max_tokens=256):
-    """Load one model with the proposed settings, time a fixed prompt, unload it."""
+def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None):
+    """Load one model with the proposed settings, time a fixed prompt, unload it.
+
+    sdk_id: load this variant by its file/folder name instead of the model key.
+    """
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
     lms = importlib.import_module("lmstudio")
     host = _api_host(lmstudio_url)
     config = _load_config(variant)
     concrete = variant.get("concrete")
-    load_key = model_key
+    load_key = sdk_id or model_key
     t0 = time.time()
     with lms.Client(host) as client:
         model = client.llm.load_new_instance(load_key, BENCH_ID, ttl=600, config=config)
@@ -97,10 +100,17 @@ def _api_host(lmstudio_url):
     return "%s:%d" % (u.hostname, u.port or 1234)
 
 
-def _runs(lms, host, max_tokens):
+def _runs(lms, host, max_tokens, sdk_id=None, context=8192):
+    """Run the benchmark prompts on the BENCH_ID instance.
+
+    sdk_id: load that variant by its file/folder name first (LM Studio's CLI can only load
+    a model's selected variant); otherwise the helper has already loaded the instance.
+    """
     out = []
     with lms.Client(host) as client:
-        model = client.llm.model(BENCH_ID)  # the instance the helper just loaded
+        if sdk_id:
+            client.llm.load_new_instance(sdk_id, BENCH_ID, ttl=900, config={"contextLength": context})
+        model = client.llm.model(BENCH_ID)
         for name, prompt in MTP_PROMPTS:
             # A unique first line stops LM Studio reusing a cached prompt from an earlier run.
             prompt = "Benchmark run %s.\n\n%s" % (secrets.token_hex(4), prompt)
@@ -212,12 +222,12 @@ def summarize_runs(runs):
             "runs": runs}
 
 
-def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256):
+def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256, sdk_id=None):
     """Benchmark the same model under each config text in `sides` ({label: text or None}).
 
     Each config is written to LM Studio's per-model file in turn and the model is loaded
     exactly as LM Studio would load it (only the context is pinned to a test size). The
-    caller must restore the live file afterwards.
+    caller must restore the live file afterwards. sdk_id: load that variant by name.
     """
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
@@ -228,9 +238,10 @@ def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192,
         transport.call("unload", identifier=BENCH_ID)
         transport.call("write", files={rel: text})
         time.sleep(CONFIG_SETTLE_S)  # LM Studio can load the previous file if it loads right after a write
-        transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context)
+        if not sdk_id:
+            transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context)
         try:
-            out[label] = summarize_runs(_runs(lms, host, max_tokens))
+            out[label] = summarize_runs(_runs(lms, host, max_tokens, sdk_id, context))
         finally:
             transport.call("unload", identifier=BENCH_ID)
     return out

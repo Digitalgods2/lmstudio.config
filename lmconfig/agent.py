@@ -384,6 +384,13 @@ def write(req):
         if text is None:
             if p.exists():
                 p.unlink()
+            root, d = config_dir().resolve(), p.parent
+            while d != root and root in d.parents:  # drop folders this leaves empty, never the config dir
+                try:
+                    d.rmdir()  # only succeeds when empty
+                except OSError:
+                    break
+                d = d.parent
             continue
         p.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=".lmconfig-", suffix=".tmp")

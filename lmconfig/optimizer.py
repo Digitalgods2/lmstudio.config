@@ -206,6 +206,13 @@ def _del_field(cfg, section, key):
     cfg.get(section, {})["fields"] = [f for f in fields if f["key"] != key] if fields else fields
 
 
+def with_load_field(text, key, value):
+    """A per-model config text with one load field set (the rest kept as is)."""
+    cfg = json.loads(text) if text else {"preset": "", "operation": {"fields": []}, "load": {"fields": []}}
+    _set_field(cfg, "load", key, value)
+    return json.dumps(cfg, indent=2)
+
+
 def sampling_defaults(model):
     """Vendor sampling defaults for models LM Studio has no hub defaults for."""
     meta = model.get("gguf") or {}

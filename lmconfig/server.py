@@ -233,34 +233,45 @@ class App:
             raise ValueError("Install needs confirmation.")
         return sdk_support.install()
 
-    def _planned(self, rel, for_benchmark=False):
+    def _planned(self, rel, selected_only=False):
         with self.lock:
             if rel not in self.plan:
                 raise ValueError("Scan first, then benchmark.")
             entry = self.plan[rel]
-        if for_benchmark and not entry[2].get("selected_variant", True):
+        if selected_only and not entry[2].get("selected_variant", True):
             raise ValueError("LM Studio only loads a model's selected variant. Select %s in LM Studio's "
                              "My Models, scan again, then benchmark it." % entry[2].get("concrete", rel))
         return entry
 
     def benchmark(self, body):
-        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
-        result = sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant)
+        model_key, load_key, variant = self._planned(body.get("rel"))
+        result = sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant, sdk_id=_sdk_id(variant))
         self.history.add_benchmark(self._machine(self.transport()), variant["rel"], "speed", result)
         return result
 
     def benchmark_mtp(self, body):
-        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        model_key, load_key, variant = self._planned(body.get("rel"))
         if not variant.get("mtp_supported"):
             raise ValueError("This model has no multi-token-prediction layers.")
         t = self.transport()
         tid = self._machine(t)
-        result = sdk_support.mtp_benchmark(t, self.settings()["lmstudio_url"], load_key)
+        if variant.get("selected_variant", True):  # the CLI switches MTP per load
+            result = sdk_support.mtp_benchmark(t, self.settings()["lmstudio_url"], load_key)
+        else:  # loaded by name: switch MTP in its settings file, then put the file back
+            live = t.call("configs").get(variant["rel"])
+            sides = {"off": optimizer.with_load_field(live, optimizer.K_MTP, False),
+                     "on": optimizer.with_load_field(live, optimizer.K_MTP, True)}
+            measured, restored = self._swap_measure(t, tid, model_key, load_key, variant, live, sides,
+                                                    "Safety copy before a Draft MTP benchmark of %s" % variant["rel"])
+            if not restored:
+                raise RuntimeError("MTP benchmark done, but the live settings file could not be verified: check History.")
+            runs = {k: measured[k]["runs"] for k in ("off", "on")}
+            result = dict(sdk_support.mtp_verdict(runs["off"], runs["on"]), runs=runs, model_key=load_key, context=8192)
         self.history.add_benchmark(tid, variant["rel"], "mtp", result)
         return result
 
     def benchmark_draft(self, body):
-        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        model_key, load_key, variant = self._planned(body.get("rel"), selected_only=True)
         drafts = [c["model_key"] for c in variant.get("draft_candidates") or []]  # never keys from the request
         if not drafts:
             raise ValueError(variant.get("draft_note") or "No compatible draft model.")
@@ -286,21 +297,29 @@ class App:
             return live, variant["proposed_text"], "Current", "Proposed (not applied yet)", None
         raise ValueError("Nothing to compare: this model's settings haven't been changed by the app.")
 
+    def _swap_measure(self, t, tid, model_key, load_key, variant, live, sides, note):
+        """Benchmark config texts by writing each to the live file in turn; back up and restore it."""
+        rel = variant["rel"]
+        self.history.record(tid, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}], note)
+        try:
+            measured = sdk_support.compare_configs(t, self.settings()["lmstudio_url"], load_key, rel, sides,
+                                                   sdk_id=_sdk_id(variant))
+        finally:
+            restored = t.call("write", files={rel: live})["configs"].get(rel) == live
+        return measured, restored
+
     def compare(self, body):
-        model_key, load_key, variant = self._planned(body.get("rel"), for_benchmark=True)
+        model_key, load_key, variant = self._planned(body.get("rel"))
         t = self.transport()
         tid = self._machine(t)
         rel = variant["rel"]
         live = t.call("configs").get(rel)
         before, after, before_label, after_label, apply_id = self._compare_sides(t, variant, live)
-        self.history.record(tid, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}],
-                            "Safety copy before a before/after benchmark of %s" % rel)
-        try:
-            measured = sdk_support.compare_configs(t, self.settings()["lmstudio_url"], load_key, rel,
-                                                   {"before": before, "after": after})
-        finally:
-            restored = t.call("write", files={rel: live})["configs"].get(rel) == live
+        measured, restored = self._swap_measure(t, tid, model_key, load_key, variant, live,
+                                                {"before": before, "after": after},
+                                                "Safety copy before a before/after benchmark of %s" % rel)
         result = {"rel": rel, "test_context": 8192, "apply_snapshot_id": apply_id, "restored": restored,
+                  "settle_s": sdk_support.CONFIG_SETTLE_S,
                   "before": dict(measured["before"], label=before_label, **optimizer.config_facts(before, variant)),
                   "after": dict(measured["after"], label=after_label, **optimizer.config_facts(after, variant))}
         self.history.add_benchmark(tid, rel, "compare", result)
@@ -318,6 +337,11 @@ class App:
                   if measured else "Draft MTP %s (chosen without a benchmark)" % ("on" if enabled else "off"))
         self.history.set_mtp(tid, variant["rel"], enabled, reason)
         return {"rel": variant["rel"], "enabled": enabled, "reason": reason}
+
+
+def _sdk_id(variant):
+    """Name to load a variant by when it isn't the one LM Studio has selected (None: use the model key)."""
+    return None if variant.get("selected_variant", True) else variant.get("concrete")
 
 
 def _load_key(entry, variant):

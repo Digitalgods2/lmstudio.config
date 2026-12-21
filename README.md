@@ -209,10 +209,11 @@ Draft models help most when the big model is dense and slow per token. For examp
 - **MLX memory estimates come from architecture math.** LM Studio's own estimator doesn't yet account for context length with MLX models. MLX allocates the KV cache as it's used, so a long context limit costs memory only once a conversation actually gets that long.
 - **Parallel sessions.** LM Studio can run several requests per model at once (4 by default). The budget is sized for one session using the full context; if several long agent sessions hit the same model at the same time, lower the budget or the context cap.
 - **Unusual architectures** (for example looped-layer models) are estimated conservatively and marked *low confidence* in the UI.
-- **Only the selected variant can be benchmarked.** When a model has several variants (for example 4-bit and 8-bit), LM Studio's `lms load` and SDK always load the one selected in **My Models**. The app configures every variant, but to benchmark another one, select it in LM Studio first and scan again.
+- **Variants that aren't selected are loaded by file name.** When a model has several variants (for example 4-bit and 8-bit), `lms load` only loads the one selected in **My Models**, so the app loads the others by their file or folder name through the SDK. Their Draft MTP test switches MTP in the variant's settings file for the test (backed up first, put back afterwards). Draft-model tests still need the selected variant. The app doesn't change which variant is selected; when another variant measures clearly faster, the speed summary tells you so you can select it in LM Studio.
+- **Benchmark loads at the proposed context.** For a GGUF model that means reserving the full KV cache, so LM Studio may refuse the load if other models are using the memory. The MTP, draft-model and before/after tests use an 8K test context instead.
 - **Draft MTP** is never turned on automatically: you choose it after benchmarking.
 - **Draft models** are benchmarked for GGUF models only, and the app doesn't set them: you pick one in LM Studio if the benchmark recommends it.
-- **Comparisons briefly swap the settings file.** While a comparison runs (about a minute), don't load that model in LM Studio yourself, or it may pick up the "before" settings.
+- **Comparisons briefly swap the settings file.** While a comparison runs (about a minute), don't load that model in LM Studio yourself, or it may pick up the "before" settings. The app waits a few seconds after each swap, because LM Studio can load the previous file if a model loads immediately after the file changes. Comparisons measured before that fix are marked on their card and left out of the speed summary.
 
 ## Development
 
@@ -220,7 +221,7 @@ Draft models help most when the big model is dense and slow per token. For examp
 python -m unittest discover -s tests -v
 ```
 
-The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, and the server's security guards. They use only the standard library.
+GitHub Actions runs them on Windows and macOS with Python 3.10 and 3.13 on every push. The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, and the server's security guards. They use only the standard library.
 
 ```
 lmconfig/

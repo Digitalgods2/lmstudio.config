@@ -103,7 +103,7 @@ function latestSpeed(v) {
   const mtpOn = (v.mtp_proposed ?? v.mtp_current) === true, found = [];
   if (v.speed_benchmark) found.push([v.speed_benchmark.measured_at, v.speed_benchmark.tokens_per_second, "speed test"]);
   const c = v.comparison;
-  if (c && c.after.label.startsWith("Current")) found.push([c.measured_at, c.after.tokens_per_second, "before/after test"]);
+  if (c && c.settle_s && c.after.label.startsWith("Current")) found.push([c.measured_at, c.after.tokens_per_second, "before/after test"]);
   const m = v.mtp_benchmark;
   if (m) found.push([m.measured_at, mtpOn ? m.on_tokens_per_second : m.off_tokens_per_second, "MTP test"]);
   const d = v.draft_benchmark;
@@ -129,7 +129,7 @@ function draftCell(v) {
 
 function nextStep(v, speed) {
   const m = v.mtp_benchmark, d = v.draft_benchmark, on = (v.mtp_proposed ?? v.mtp_current) === true;
-  if (!speed) return v.selected_variant ? "Click Benchmark on its card to measure it." : "Select this variant in LM Studio to measure it.";
+  if (!speed) return "Click Benchmark on its card to measure it.";
   if (v.mtp_supported && !m) return "Click Benchmark MTP on its card.";
   if (m?.recommend && !on) return `Click Use MTP on its card (${pct(m.speedup)} measured).`;
   if (v.draft_candidates?.length && !d) return "Click Benchmark draft models on its card.";
@@ -137,6 +137,20 @@ function nextStep(v, speed) {
   if (v.format !== "gguf" && (v.mtp_note || (m && !m.engaged)))
     return "LM Studio's MLX engine can't run this model's MTP layers. A GGUF build that includes them could.";
   return "Nothing more to try with these files.";
+}
+
+function bestSpeed(v) {
+  // What this variant can reach: with MTP if MTP was measured worth using.
+  const m = v.mtp_benchmark, s = latestSpeed(v)?.[1];
+  return Math.max(s || 0, m?.recommend ? m.on_tokens_per_second : 0) || null;
+}
+
+function fasterVariant(row, v) {
+  const mine = bestSpeed(v);
+  const others = row.variants.filter((x) => x !== v && bestSpeed(x)).sort((a, b) => bestSpeed(b) - bestSpeed(a));
+  if (!mine || !others.length || bestSpeed(others[0]) < mine * 1.1) return null;
+  const o = others[0], mtp = o.mtp_benchmark?.recommend && bestSpeed(o) === o.mtp_benchmark.on_tokens_per_second;
+  return `The ${o.format === "gguf" ? "GGUF" : "MLX"} variant ${o.concrete} measured ${bestSpeed(o).toFixed(1)} tokens/s${mtp ? " with Draft MTP" : ""} (${pct(bestSpeed(o) / mine - 1)}). To use it, select it in LM Studio's My Models${mtp ? ", then turn on MTP for it here" : ""}.`;
 }
 
 function speedSummary(rows) {
@@ -151,7 +165,7 @@ function speedSummary(rows) {
         " ", h("span", { class: "pill" }, v.format === "gguf" ? "GGUF" : "MLX")),
       h("td", { class: "num" }, speed ? h("b", {}, speed[1].toFixed(1)) : h("span", { class: "warn-text" }, "not measured"),
         speed && h("div", { class: "muted small" }, `${speed[2]}, ${day(speed[0])}`)),
-      h("td", { class: mc }, mt), h("td", { class: dc }, dt), h("td", {}, nextStep(v, speed))));
+      h("td", { class: mc }, mt), h("td", { class: dc }, dt), h("td", {}, fasterVariant(row, v) || nextStep(v, speed))));
   });
   return h("div", { class: "card summary" },
     h("h3", {}, "Speed summary"),
@@ -207,7 +221,7 @@ function variantBlock(row, v) {
   block.append(h("div", { class: "bar" },
     h("button", { title: "Show the JSON settings file LM Studio has saved for this model right now.", onclick: () => viewText("Current: " + v.rel, v.current_text) }, "View current file"),
     changed && h("button", { title: "Show the JSON settings file the app would write for this model.", onclick: () => viewText("Proposed: " + v.rel, v.proposed_text) }, "View proposed file"),
-    h("button", { title: v.selected_variant ? "Load this model with the proposed settings, time a ~3,000-token prompt (first-token time and tokens per second), then unload it." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.", disabled: !v.selected_variant, onclick: (e) => runBenchmark(e.target, v) }, "Benchmark"),
+    h("button", { title: "Load this model with the proposed settings, time a ~3,000-token prompt (first-token time and tokens per second), then unload it." + NOT_SELECTED_NOTE(v), onclick: (e) => runBenchmark(e.target, v) }, "Benchmark"),
     h("span", { class: "muted", id: "bench-" + CSS.escape(v.rel) }, v.speed_benchmark ? speedText(v.speed_benchmark) : "")));
   return block;
 }
@@ -237,11 +251,13 @@ function mtpBlock(v) {
     box.append(h("p", { class: "muted" }, "This model has multi-token-prediction layers. Benchmark it to see whether Draft MTP actually speeds it up on this machine."));
   }
   box.append(h("div", { class: "bar" },
-    h("button", { title: v.selected_variant ? "Load the model twice (Draft MTP off, then on), run the same two prompts each time, and compare tokens per second. Unloads afterwards." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.", disabled: !v.selected_variant, onclick: (e) => runMtpBenchmark(e.target, v) }, b ? "Benchmark MTP again" : "Benchmark MTP"),
+    h("button", { title: "Load the model twice (Draft MTP off, then on), run the same two prompts each time, and compare tokens per second. Unloads afterwards." + (v.selected_variant ? "" : " This variant isn't selected in LM Studio, so it's loaded by its file name and MTP is switched in its settings file for the test (backed up first, put back afterwards)."), onclick: (e) => runMtpBenchmark(e.target, v) }, b ? "Benchmark MTP again" : "Benchmark MTP"),
     state !== true && h("button", { class: b?.recommend ? "primary" : "", title: "Add Draft MTP to this model's proposed settings (context is re-sized for its extra memory). Written when you click Apply selected.", onclick: () => setMtp(v, true) }, "Use MTP"),
     state !== false && h("button", { title: "Set Draft MTP off in this model's proposed settings. Written when you click Apply selected.", onclick: () => setMtp(v, false) }, "Turn MTP off")));
   return box;
 }
+
+const NOT_SELECTED_NOTE = (v) => v.selected_variant ? "" : " This variant isn't the one selected in LM Studio, so it's loaded by its file name for the test.";
 
 function draftBlock(v) {
   const b = v.draft_benchmark, names = (v.draft_candidates || []).map((c) => `${c.model_key} (${gib(c.weights_bytes)})`);
@@ -265,7 +281,7 @@ function draftBlock(v) {
     box.append(h("p", { class: "muted" }, `Measured ${new Date(b.measured_at).toLocaleString()} at ${tok(b.context)} context, Draft MTP off.`));
   }
   if (names.length) box.append(h("div", { class: "bar" },
-    h("button", { title: v.selected_variant ? "Load this model alone, then with each compatible draft model (Draft MTP off), run the same two prompts each time, and compare tokens per second. Unloads afterwards. Changes no settings." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to benchmark it.",
+    h("button", { title: v.selected_variant ? "Load this model alone, then with each compatible draft model (Draft MTP off), run the same two prompts each time, and compare tokens per second. Unloads afterwards. Changes no settings." : "Draft models can only be tested on the variant selected in LM Studio (they're attached when the model loads, which only works for the selected variant). Select this variant in LM Studio's My Models to test it.",
       disabled: !v.selected_variant, onclick: (e) => runDraftBenchmark(e.target, v) }, b ? "Benchmark draft models again" : "Benchmark draft models")));
   return box;
 }
@@ -287,7 +303,7 @@ async function runDraftBenchmark(btn, v) {
 async function runMtpBenchmark(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two.`)) return;
+  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two.` + (v.selected_variant ? "" : "\n\nThis variant isn't selected in LM Studio, so MTP is switched in its settings file for the test. The file is backed up first and put back afterwards."))) return;
   await busy(btn, "Benchmarking MTP…", async () => {
     status("Benchmarking Draft MTP for " + v.concrete + "…");
     const r = await api("/api/benchmark/mtp", { rel: v.rel });
@@ -395,13 +411,14 @@ function compareTable(cmp) {
 function compareBlock(v) {
   const cmp = v.comparison;
   const box = h("div", { class: "compare" }, h("div", { class: "row" }, h("b", {}, "Before vs after"),
-    h("button", { title: v.selected_variant ? "Benchmark this model with its original settings and with the new ones (same prompts, same 8K test context), and chart the difference. Your live settings file is backed up first and put back afterwards." : "LM Studio only loads a model's selected variant. Select this variant in LM Studio's My Models to compare it.", disabled: !v.selected_variant, onclick: (e) => runCompare(e.target, v) }, cmp ? "Compare again" : "Compare before vs after")));
+    h("button", { title: "Benchmark this model with its original settings and with the new ones (same prompts, same 8K test context), and chart the difference. Your live settings file is backed up first and put back afterwards." + NOT_SELECTED_NOTE(v), onclick: (e) => runCompare(e.target, v) }, cmp ? "Compare again" : "Compare before vs after")));
   if (!cmp) {
     box.append(h("p", { class: "muted" }, "Measures tokens per second and response time with the original settings and with the new ones, so you can keep the new settings or go back."));
     return box;
   }
   const tableWrap = h("div", { class: "hidden" }, compareTable(cmp));
   box.append(h("p", { class: "muted" }, `Measured ${new Date(cmp.measured_at).toLocaleString()}. Speeds are measured at the same ${tok(cmp.test_context)} test context for both; context and memory come from each settings file.`));
+  if (!cmp.settle_s) box.append(h("p", { class: "warn-text" }, "Measured before a fix to this comparison: LM Studio may have loaded the other side's settings for one of the runs, so treat these numbers with caution."));
   box.append(dumbbell(cmp), tableWrap);
   const applied = cmp.apply_snapshot_id != null;
   box.append(h("div", { class: "bar" },

@@ -401,6 +401,15 @@ class AgentTests(unittest.TestCase):
         r = agent.handle({"op": "write", "files": {"pub/m.json": None}})
         self.assertEqual(r["result"]["configs"], {})
 
+    def test_deleting_a_file_removes_folders_left_empty(self):
+        agent.handle({"op": "write", "files": {"pub/repo/m.gguf.json": "{}", "pub/other.json": "{}"}})
+        agent.handle({"op": "write", "files": {"pub/repo/m.gguf.json": None}})
+        self.assertFalse((agent.config_dir() / "pub" / "repo").exists())
+        self.assertTrue((agent.config_dir() / "pub").is_dir())  # still holds other.json
+        agent.handle({"op": "write", "files": {"pub/other.json": None}})
+        self.assertFalse((agent.config_dir() / "pub").exists())
+        self.assertTrue(agent.config_dir().is_dir())
+
     def test_refuses_path_traversal_and_non_json(self):
         for rel in ("../../escape.json", "/etc/passwd.json", "pub/m.txt"):
             r = agent.handle({"op": "write", "files": {rel: "{}"}})
@@ -520,6 +529,61 @@ class CompareSettleTests(unittest.TestCase):
             if e == "load":
                 self.assertEqual(events[i - 2:i], ["write", "sleep %g" % sdk_support.CONFIG_SETTLE_S])
         self.assertEqual(events.count("load"), 2)
+
+
+class UnselectedVariantTests(unittest.TestCase):
+    VARIANT = {"rel": "pub/m.gguf.json", "concrete": "pub/m.gguf", "selected_variant": False,
+               "mtp_supported": True, "format": "gguf"}
+
+    def test_with_load_field_sets_one_field_and_keeps_the_rest(self):
+        text = json.dumps({"load": {"fields": [{"key": optimizer.K_CTX, "value": 4096}]}})
+        cfg = json.loads(optimizer.with_load_field(text, optimizer.K_MTP, True))
+        self.assertEqual(optimizer._fields(cfg, "load"), {optimizer.K_CTX: 4096, optimizer.K_MTP: True})
+        cfg = json.loads(optimizer.with_load_field(None, optimizer.K_MTP, False))
+        self.assertEqual(optimizer._fields(cfg, "load"), {optimizer.K_MTP: False})
+
+    def test_sdk_id_only_for_unselected_variants(self):
+        self.assertEqual(server._sdk_id(self.VARIANT), "pub/m.gguf")
+        self.assertIsNone(server._sdk_id(dict(self.VARIANT, selected_variant=True)))
+
+    def test_compare_loads_by_name_without_the_cli(self):
+        t = mock.Mock()
+        t.call.return_value = {}
+        with mock.patch.object(sdk_support, "status", return_value={"installed": True}), \
+                mock.patch.object(sdk_support.importlib, "import_module"), \
+                mock.patch.object(sdk_support.time, "sleep"), \
+                mock.patch.object(sdk_support, "_runs", return_value=[]) as runs:
+            sdk_support.compare_configs(t, "http://h:1234", "key", "pub/m.gguf.json", {"a": "A"}, sdk_id="pub/m.gguf")
+        self.assertNotIn("load", [c.args[0] for c in t.call.call_args_list])
+        self.assertEqual(runs.call_args.args[3], "pub/m.gguf")
+
+    def test_mtp_benchmark_of_unselected_variant_switches_the_file_and_restores_it(self):
+        live = json.dumps({"load": {"fields": [{"key": optimizer.K_CTX, "value": 4096}]}})
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            app.plan = {self.VARIANT["rel"]: ("q/m", "q/m", self.VARIANT)}
+            t = mock.Mock()
+            written = []
+            t.call.side_effect = lambda op, **kw: ({self.VARIANT["rel"]: live} if op == "configs" else
+                                                   written.append(kw["files"]) or {"configs": kw["files"]})
+            fake = {k: {"runs": [{"prompt": "code", "tokens_per_second": tps, "draft_tokens": dr, "accepted_draft_tokens": dr}]}
+                    for k, tps, dr in (("off", 16.0, None), ("on", 26.0, 100))}
+            with mock.patch.object(app, "transport", return_value=t), mock.patch.object(app, "_machine", return_value="m"), \
+                    mock.patch.object(sdk_support, "compare_configs", return_value=fake) as cmp:
+                r = app.benchmark_mtp({"rel": self.VARIANT["rel"]})
+            sides = cmp.call_args.args[4]
+            self.assertEqual(json.loads(sides["off"])["load"]["fields"][-1], {"key": optimizer.K_MTP, "value": False})
+            self.assertEqual(json.loads(sides["on"])["load"]["fields"][-1], {"key": optimizer.K_MTP, "value": True})
+            self.assertEqual(cmp.call_args.kwargs["sdk_id"], "pub/m.gguf")
+            self.assertEqual(written[-1], {self.VARIANT["rel"]: live})  # live file put back
+            self.assertTrue(r["recommend"])
+
+    def test_draft_benchmark_still_needs_the_selected_variant(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app = server.App(d)
+            app.plan = {"a.json": ("k", "k", {"rel": "a.json", "selected_variant": False, "draft_candidates": [{"model_key": "t"}]})}
+            with self.assertRaisesRegex(ValueError, "selected variant"):
+                app.benchmark_draft({"rel": "a.json"})
 
 
 class BenchmarkStoreTests(unittest.TestCase):
