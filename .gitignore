@@ -2,3 +2,7 @@
 __pycache__/
 *.pyc
 data/
+
+build/
+worker.zip
+LMStudioConfig.exe

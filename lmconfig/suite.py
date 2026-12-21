@@ -8,6 +8,7 @@ only parsed for syntax, never run.
 import ast
 import importlib
 import json
+from pathlib import Path
 import random
 import re
 import secrets
@@ -26,36 +27,7 @@ QUALITY_MAX_TOKENS = 2048  # room for models that think before answering
 REQUEST_TIMEOUT_S = 900
 
 # ------------------------------------------------------------------ catalogue
-TESTS = [
-    {"id": "speed", "name": "Generation speed", "preset": "quick", "kind": "speed",
-     "about": "Three ~400-word answers; tokens per second, the spread between runs, and time to first word. Also records how long the model takes to load."},
-    {"id": "memory", "name": "Real memory use", "preset": "quick", "kind": "speed",
-     "about": "The computer's used memory before loading and after a prompt, compared with the app's own estimate at the same context. Other apps on that computer can nudge this number."},
-    {"id": "instructions", "name": "Instruction following", "preset": "quick", "kind": "quality",
-     "about": "7 exact format rules (one word, three bullets, all lowercase, a word limit, a closing word, two sentences with a set opening, a sorted one-line list). Each is checked by a fixed rule."},
-    {"id": "json", "name": "Structured output (JSON)", "preset": "quick", "kind": "quality",
-     "about": "4 requests for JSON with a given shape, one with quotes and a backslash to escape. Passes when the reply parses as JSON with the right keys, types and values."},
-    {"id": "tools", "name": "Tool calling", "preset": "quick", "kind": "quality",
-     "about": "7 requests with three made-up tools (weather, currency, calendar). Checks the right tool with valid arguments, two calls when two are needed, no call when none is needed, and asking instead of inventing details. Nothing is actually called."},
-    {"id": "prefill", "name": "Prompt reading speed", "preset": "standard", "kind": "speed",
-     "about": "Time to first word for 1K and 8K-token prompts, and the prompt reading rate in tokens per second."},
-    {"id": "recall", "name": "Long-context recall (8K, 32K)", "preset": "standard", "kind": "context",
-     "about": "Hides three locker codes at 10%, 50% and 90% of a long document and asks for them back. Shows whether the model really uses a long context."},
-    {"id": "reasoning", "name": "Reasoning and maths", "preset": "standard", "kind": "quality",
-     "about": "10 short problems with exact answers: arithmetic, time, logic, counting letters, calendar and number puzzles."},
-    {"id": "coding", "name": "Coding", "preset": "standard", "kind": "quality",
-     "about": "6 'what does this code print?' questions with exact answers (some with well-known traps), a Python function checked for valid syntax and the right name, and an SQL query checked against the expected clauses. Model-written code is never run."},
-    {"id": "concurrency", "name": "Several requests at once", "preset": "standard", "kind": "speed",
-     "about": "1, 2 and 4 requests at the same time: total tokens per second and the speed each request gets. LM Studio serves up to 4 at once by default."},
-    {"id": "prefill_long", "name": "Prompt reading at 32K", "preset": "full", "kind": "speed",
-     "about": "Time to first word for a 32K-token prompt (loads the model at a 40K context)."},
-    {"id": "recall_long", "name": "Long-context recall (128K, 256K)", "preset": "full", "kind": "context",
-     "about": "The recall test at 128K and 256K tokens, where the model allows it and the memory fits. Each size needs its own load and a long prompt: this is the slowest test."},
-    {"id": "mtp", "name": "Draft MTP speed-up", "preset": "full", "kind": "speedup",
-     "about": "For models with multi-token-prediction layers: speed with Draft MTP off and on. A model loaded by file name has MTP switched in its settings file, which is backed up and put back."},
-    {"id": "draft", "name": "Draft-model speed-up", "preset": "full", "kind": "speedup",
-     "about": "For GGUF models with a smaller compatible model in the library: speed alone and with each draft model."},
-]
+TESTS = json.loads(Path(__file__).with_name("catalogue.json").read_text(encoding="utf-8"))
 TEST_IDS = [t["id"] for t in TESTS]
 PRESET_ORDER = ["quick", "standard", "full"]
 PRESETS = {p: [t["id"] for t in TESTS if PRESET_ORDER.index(t["preset"]) <= PRESET_ORDER.index(p)] for p in PRESET_ORDER}

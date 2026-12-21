@@ -2,11 +2,30 @@
 
 **Tune every model in your LM Studio library for long-context work, with a full backup of every change and one-click restore.**
 
-lmstudio.config is a small local web app. It finds your LM Studio, whether on this computer or another one on your network, and reads every model you've downloaded. For each model it works out the longest context window your memory can really hold. It then saves those settings as LM Studio's own per-model defaults, so they apply whenever the model loads: from LM Studio's chat window, from the API, from `lms load`, or by just-in-time loading.
+lmstudio.config runs as a Windows desktop application or a local web app. It finds LM Studio on this computer or another one on your network and reads your downloaded models. It estimates the longest context window that fits your memory budget and lets you save per-model defaults for chat, API requests, `lms load` and just-in-time loading.
 
 Before it changes anything, it saves the previous configuration in a local SQLite database. The History page lists every backup, apply and restore, and can put back any earlier state of one file or all of them.
 
-It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the core uses nothing outside the Python standard library.
+## Windows desktop
+
+Open **`build\bin\LMStudioConfig.exe`** after building, or copy the executable to another Windows x64 computer with WebView2. No separate Python installation is needed. Open **Connection** to check your LM Studio server, then choose **Scan library** on the Models tab. Review proposals before applying them. You can minimize the window during tests.
+
+The Go + Wails application embeds the frontend. Go handles discovery, hardware and model inspection, optimization, settings, SQLite history, backup and restore, SSH, reports and CSV export. The desktop UI calls Go directly without opening a local HTTP port. The executable includes a private CPython runtime, LM Studio SDK and the existing benchmark and test worker. On first use it unpacks the worker under `%LOCALAPPDATA%\LMStudioConfig`. SSH targets still need Python 3 and key-based login.
+
+When launched from this checkout's `build\bin`, the app uses the existing `data\settings.json` and `data\lmconfig.db`. An executable elsewhere uses an existing adjacent `data` folder containing either file, or defaults to `%APPDATA%\LMStudioConfig`. Set `LMCONFIG_DATA_DIR` to override this location. Close the web app before using the desktop app with the same data, especially during tests that swap model settings.
+
+### Build the Windows executable
+
+Use Go 1.23.5 or compatible, Wails CLI 2.11.0 and the standard 64-bit CPython 3.14 distribution. From PowerShell in the checkout run
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-worker.txt
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+.\build-desktop.ps1
+```
+
+The build script regenerates the private SDK archive, runs the tests, then builds the standalone executable. A plain `wails build` without the `bundled` tag is for development and uses the checkout's virtual environment. The original `run.bat` and `run.sh` launchers remain available for the browser version on Windows, macOS and Linux.
 
 Free and open source under the [MIT License](LICENSE): use it however you like, but keep the "Copyright (c) 2026 Digital Gods" notice in any copy or project that includes it. See [License](#license).
 
@@ -50,13 +69,13 @@ Flash attention and GPU offload are left on LM Studio's automatic settings. In L
 
 ---
 
-## Requirements
+## Browser version requirements
 
 - **Python 3.10 or newer** on the computer that runs the app.
 - **LM Studio 0.4 or newer.**
 - If LM Studio runs on a **different** computer: **key-based SSH login** to it (a password login won't work), and **Python 3** on that computer. Python 3 ships with recent macOS once the Command Line Tools are installed, and with most Linux distributions.
 
-## Install on Windows
+## Install the browser version on Windows
 
 1. **Install Python.** Download it from <https://www.python.org/downloads/windows/> and tick **"Add python.exe to PATH"** during setup, or run this in PowerShell:
    ```powershell
@@ -242,7 +261,7 @@ Draft models help most when the big model is dense and slow per token. For examp
 | MLX KV quantization | Never | Same, for MLX models (experimental in LM Studio). |
 | Theme | System | Picker in the top-right corner: System (follows your OS), Light, Dark, Charcoal or Midnight. Remembered between runs. |
 
-## Security
+## Browser version security
 
 - The web UI listens on **127.0.0.1 only**, so it can't be reached from your network.
 - Every API call needs a random token, created fresh on each start, that lives in the page. Other websites can't read it, and requests whose `Host` or `Origin` doesn't match are refused. This blocks cross-site request forgery and DNS-rebinding attacks.

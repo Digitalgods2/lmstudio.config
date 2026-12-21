@@ -319,6 +319,10 @@ function downloadCsv(name, cols, rows) {
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   };
   const text = [cols.map((c) => esc(c.label)).join(","), ...rows.map((r) => cols.map((c) => esc(c.csv ? c.csv(r) : c.get(r))).join(","))].join("\r\n");
+  if (TOKEN === "__LMCONFIG_TOKEN__") {
+    api("/api/export", { name, text }).catch(e => status(e.message, "bad-text"));
+    return;
+  }
   const a = h("a", { href: URL.createObjectURL(new Blob([text], { type: "text/csv" })), download: name + ".csv" });
   document.body.append(a); a.click(); a.remove();
 }

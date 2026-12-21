@@ -1,0 +1,13 @@
+{
+ "name":"LMStudioConfig",
+ "outputfilename":"LMStudioConfig",
+ "frontend:dir":"lmconfig/static",
+ "wailsjsdir":"build",
+ "author":{"name":"Digital Gods"},
+ "info":{
+   "companyName":"Digital Gods",
+   "productName":"LM Studio Config",
+   "productVersion":"0.1.0",
+   "copyright":"Copyright (c) 2026 Digital Gods"
+ }
+}

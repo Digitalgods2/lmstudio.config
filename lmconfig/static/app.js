@@ -16,6 +16,13 @@ function h(tag, attrs, ...kids) {
 }
 
 async function api(path, body) {
+  if (TOKEN === "__LMCONFIG_TOKEN__") {
+    try {
+      return await window.go.main.Desktop.Request(path, JSON.stringify(body ?? null));
+    } catch (err) {
+      throw new Error(err.message || String(err));
+    }
+  }
   const opts = { headers: { "X-LMConfig-Token": TOKEN } };
   if (body !== undefined) {
     opts.method = "POST";
@@ -131,7 +138,7 @@ function renderJobs() {
     h("div", { class: "jobs-head" }, running ? h("span", { class: "spinner big", "aria-hidden": "true" }) : null, h("span", { class: "grow" }, label),
       h("button", { title: jobsMin ? "Show the progress details." : "Shrink this panel to one line. The tasks keep running.", onclick: () => { jobsMin = !jobsMin; renderJobs(); } }, jobsMin ? "Show" : "Hide")),
     ...active.map(jobCard), ...finished.map(jobCard),
-    active.length ? h("p", { class: "jobs-note" }, "Runs by itself: you can use other tabs, or close this page and come back. Keep the app's own window open until it finishes.") : null].filter(Boolean));
+    active.length ? h("p", { class: "jobs-note" }, "You can use other tabs. Keep the app open until the job finishes.") : null].filter(Boolean));
 }
 
 function jobCard(j) {
@@ -546,7 +553,8 @@ async function applyOne(btn, v) {
   if (!confirm(`Back up and then write the proposed settings for ${v.concrete}?`)) return;
   await busy(btn, "Applying…", async () => {
     const r = await api("/api/apply", { rels: [v.rel] });
-    status(`Applied. Backup is snapshot #${r.snapshot_id}.`, "good-text");
+    if (r.verify_failed?.length) throw new Error("Verification failed. Check History for snapshot #" + r.snapshot_id);
+    status(r.message || `Applied. Backup is snapshot #${r.snapshot_id}.`, "good-text");
     await rescan();
   });
 }
@@ -636,7 +644,7 @@ $("#test").addEventListener("click", (e) => busy(e.target, "Testing…", async (
     r.http.error ? h("p", { class: "bad-text" }, r.http.error) : h("p", { class: "good-text" }, `${r.http.url}: ${r.http.model_count} models`)));
   box.append(h("div", { class: "card" }, h("h3", {}, "Config files"),
     r.files.error ? h("p", { class: "bad-text" }, r.files.error)
-      : h("p", { class: r.files.home_exists ? "good-text" : "bad-text" }, `${r.files.hostname} (${r.files.os}, Python ${r.files.python}): ${r.files.lmstudio_home}` + (r.files.home_exists ? `, ${r.files.config_count} per-model config files` : " not found"))));
+      : h("p", { class: r.files.home_exists ? "good-text" : "bad-text" }, `${r.files.hostname} (${r.files.os}, ${r.files.python === 'native Go' ? 'Go' : 'Python ' + r.files.python}): ${r.files.lmstudio_home}` + (r.files.home_exists ? `, ${r.files.config_count} per-model config files` : " not found"))));
 }));
 
 // ---------------------------------------------------------------- settings
@@ -655,7 +663,14 @@ $("#settings-form").addEventListener("change", toggleSsh);
 $("#settings-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target).entries());
-  try { await api("/api/settings", data); $("#settings-msg").textContent = "Saved."; $("#settings-msg").className = "good-text"; }
+  try {
+    await api("/api/settings", data);
+    scan = null;
+    $("#models").replaceChildren(h("p", { class: "muted" }, "Settings saved. Scan the library to update proposals."));
+    updateApply();
+    $("#settings-msg").textContent = "Saved.";
+    $("#settings-msg").className = "good-text";
+  }
   catch (err) { $("#settings-msg").textContent = err.message; $("#settings-msg").className = "bad-text"; }
 });
 
@@ -697,12 +712,17 @@ async function restore(btn, s, rel) {
   });
 }
 
-refreshSdk().catch(() => {});
+refreshSdk().catch(e => status("Benchmark SDK unavailable. " + e.message, "bad-text"));
 pollJobs();
 
 // ---------------------------------------------------------------- theme
 const themeSelect = $("#theme");
 themeSelect.value = document.documentElement.dataset.theme || "system";
+if (TOKEN === "__LMCONFIG_TOKEN__") {
+  api("/api/settings").then(s => {
+    document.documentElement.dataset.theme = themeSelect.value = s.theme;
+  }).catch(e => status(e.message, "bad-text"));
+}
 themeSelect.addEventListener("change", async () => {
   document.documentElement.dataset.theme = themeSelect.value;
   try { await api("/api/settings", { theme: themeSelect.value }); }
@@ -823,7 +843,7 @@ async function runTests(btn, total) {
     "• LM Studio refuses a load that won't fit in memory: those tests are skipped and the report says why.\n" +
     "• Don't load or unload these models in LM Studio until it finishes.\n" +
     "• No settings are changed, except that the Draft MTP test on a variant loaded by file name switches MTP in its settings file and puts the file back afterwards.\n" +
-    "• It keeps going if you close this page. Stop it any time from the panel at the bottom right; results so far are kept.";
+    "• Keep the app open. Stop the run any time from the panel at the bottom right. Completed results are kept.";
   if (!confirm(msg)) return;
   btn.disabled = true;
   try {
