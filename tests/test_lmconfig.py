@@ -375,6 +375,15 @@ class LibraryTests(unittest.TestCase):
                          ["lmstudio-community/Foo-MLX-4bit", "lmstudio-community/Foo-MLX-8bit"])
 
 
+    def test_hub_model_includes_gguf_files_in_a_listed_folder(self):
+        gguf = {"rel": "pub/Foo-GGUF/Foo-Q4_K_M.gguf", "format": "gguf", "size_bytes": 1}
+        probe = {"models": [mlx_model("pub/Foo-MLX-4bit", 1), gguf],
+                 "hub": {"q/foo": ["pub/foo-mlx-4bit", "pub/foo-gguf"]},
+                 "lms_ls": [{"modelKey": "q/foo", "path": "q/foo", "type": "llm"}]}
+        res = optimizer.resolve_library(probe)
+        self.assertEqual([m["rel"] for m in res[0]["concretes"]], ["pub/Foo-MLX-4bit", "pub/Foo-GGUF/Foo-Q4_K_M.gguf"])
+
+
 class AgentTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -495,6 +504,22 @@ class CompareTests(unittest.TestCase):
             self.assertEqual((before, after, apply_id), ("HAND", "NEW", None))
             with self.assertRaises(ValueError):
                 app._compare_sides(t, dict(self.VARIANT, proposed_text="HAND"), "HAND")
+
+
+class CompareSettleTests(unittest.TestCase):
+    def test_waits_after_each_write_before_loading(self):
+        events = []
+        t = mock.Mock()
+        t.call.side_effect = lambda op, **kw: events.append(op) or {}
+        with mock.patch.object(sdk_support, "status", return_value={"installed": True}), \
+                mock.patch.object(sdk_support.importlib, "import_module"), \
+                mock.patch.object(sdk_support, "_runs", return_value=[]), \
+                mock.patch.object(sdk_support.time, "sleep", side_effect=lambda s: events.append("sleep %g" % s)):
+            sdk_support.compare_configs(t, "http://h:1234", "k", "a.json", {"before": "A", "after": "B"})
+        for i, e in enumerate(events):
+            if e == "load":
+                self.assertEqual(events[i - 2:i], ["write", "sleep %g" % sdk_support.CONFIG_SETTLE_S])
+        self.assertEqual(events.count("load"), 2)
 
 
 class BenchmarkStoreTests(unittest.TestCase):

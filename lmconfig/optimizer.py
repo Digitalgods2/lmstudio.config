@@ -145,8 +145,10 @@ def resolve_library(probe):
             concretes = [by_rel[path]]
         else:
             for key in hub.get(path, []) + hub.get((entry.get("modelKey") or "").lower(), []):
-                if key in by_rel and by_rel[key] not in concretes:
-                    concretes.append(by_rel[key])
+                # A hub key names a folder: an MLX model folder, or a folder of GGUF files.
+                found = [by_rel[key]] if key in by_rel else [m for r, m in sorted(by_rel.items())
+                                                            if r.startswith(key + "/") and m["format"] == "gguf"]
+                concretes += [m for m in found if m not in concretes]
         out.append({"entry": entry, "concretes": concretes})
     return out
 

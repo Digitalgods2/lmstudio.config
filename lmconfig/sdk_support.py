@@ -23,6 +23,7 @@ CODE_PROMPT = ("Write a Python module that reads a CSV file of orders (columns: 
                "amount, date), returns the total amount per customer and the busiest day, and includes "
                "type hints, docstrings and three pytest unit tests. Reply with the code only.")
 MTP_PROMPTS = (("summary", BENCH_PROMPT), ("code", CODE_PROMPT))
+CONFIG_SETTLE_S = 3  # measured: loads within ~1 s of rewriting a model's config file sometimes used the old one
 MTP_MIN_SPEEDUP = 0.05  # below this, run-to-run noise could explain the difference
 
 
@@ -226,6 +227,7 @@ def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192,
     for label, text in sides.items():
         transport.call("unload", identifier=BENCH_ID)
         transport.call("write", files={rel: text})
+        time.sleep(CONFIG_SETTLE_S)  # LM Studio can load the previous file if it loads right after a write
         transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context)
         try:
             out[label] = summarize_runs(_runs(lms, host, max_tokens))
