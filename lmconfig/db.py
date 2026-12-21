@@ -41,7 +41,40 @@ CREATE TABLE IF NOT EXISTS mtp_prefs (
     reason TEXT,
     PRIMARY KEY (target, rel)
 );
+CREATE TABLE IF NOT EXISTS pending_restores (  -- live files swapped out by a running test
+    target TEXT NOT NULL,
+    rel TEXT NOT NULL,
+    text TEXT,                   -- NULL = the file did not exist
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (target, rel)
+);
+CREATE TABLE IF NOT EXISTS test_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT,
+    target TEXT NOT NULL,
+    preset TEXT,
+    plan TEXT NOT NULL,          -- JSON: tests and models chosen
+    status TEXT NOT NULL,        -- running | done | failed | cancelled | interrupted
+    note TEXT
+);
+CREATE TABLE IF NOT EXISTS test_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id INTEGER NOT NULL REFERENCES test_runs(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    target TEXT NOT NULL,
+    rel TEXT NOT NULL,
+    model_key TEXT,
+    test TEXT NOT NULL,
+    status TEXT NOT NULL,        -- ok | skipped | failed
+    result TEXT NOT NULL         -- JSON
+);
+CREATE INDEX IF NOT EXISTS test_results_lookup ON test_results(target, test, rel);
 """
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class History:
@@ -102,6 +135,8 @@ class History:
             c.execute("UPDATE snapshots SET target = ? WHERE target = ?", (machine, alias))
             c.execute("UPDATE benchmarks SET target = ? WHERE target = ?", (machine, alias))
             c.execute("UPDATE OR IGNORE mtp_prefs SET target = ? WHERE target = ?", (machine, alias))
+            c.execute("UPDATE test_runs SET target = ? WHERE target = ?", (machine, alias))
+            c.execute("UPDATE test_results SET target = ? WHERE target = ?", (machine, alias))
             c.execute("DELETE FROM mtp_prefs WHERE target = ?", (alias,))  # duplicates of choices already moved
 
     def add_benchmark(self, target, rel, kind, result):
@@ -117,6 +152,12 @@ class History:
                              "ORDER BY id", (target, kind)).fetchall()
         return {r["rel"]: dict(json.loads(r["result"]), measured_at=r["created_at"]) for r in rows}
 
+    def all_benchmarks(self, target):
+        """Every benchmark for one target, oldest first (for trends)."""
+        with self._conn() as c:
+            rows = c.execute("SELECT rel, kind, created_at, result FROM benchmarks WHERE target = ? ORDER BY id", (target,)).fetchall()
+        return [{"rel": r["rel"], "kind": r["kind"], "created_at": r["created_at"], "result": json.loads(r["result"])} for r in rows]
+
     def set_mtp(self, target, rel, enabled, reason):
         with self._conn() as c:
             c.execute("INSERT INTO mtp_prefs(target, rel, enabled, reason) VALUES (?,?,?,?) "
@@ -127,3 +168,52 @@ class History:
         with self._conn() as c:
             rows = c.execute("SELECT rel, enabled, reason FROM mtp_prefs WHERE target = ?", (target,)).fetchall()
         return {r["rel"]: {"enabled": bool(r["enabled"]), "reason": r["reason"]} for r in rows}
+
+    # ---------------------------------------------- swapped-out live files
+    def set_pending(self, target, rel, text):
+        with self._conn() as c:
+            c.execute("INSERT OR REPLACE INTO pending_restores(target, rel, text, created_at) VALUES (?,?,?,?)",
+                      (target, rel, text, _now()))
+
+    def clear_pending(self, target, rel):
+        with self._conn() as c:
+            c.execute("DELETE FROM pending_restores WHERE target = ? AND rel = ?", (target, rel))
+
+    def pending(self, target):
+        with self._conn() as c:
+            return {r["rel"]: r["text"] for r in c.execute("SELECT rel, text FROM pending_restores WHERE target = ?", (target,))}
+
+    # ---------------------------------------------- test suite
+    def start_test_run(self, target, preset, plan):
+        with self._conn() as c:
+            return c.execute("INSERT INTO test_runs(created_at, target, preset, plan, status) VALUES (?,?,?,?,?)",
+                             (_now(), target, preset, json.dumps(plan), "running")).lastrowid
+
+    def finish_test_run(self, run_id, status, note=None):
+        with self._conn() as c:
+            c.execute("UPDATE test_runs SET status = ?, finished_at = ?, note = ? WHERE id = ?", (status, _now(), note, run_id))
+
+    def interrupt_running_test_runs(self):
+        """Runs still marked running belong to an app that was closed mid-run."""
+        with self._conn() as c:
+            c.execute("UPDATE test_runs SET status = 'interrupted', finished_at = ?, "
+                      "note = 'The app was closed while this run was in progress; results up to then are kept.' "
+                      "WHERE status = 'running'", (_now(),))
+
+    def add_test_result(self, run_id, target, rel, model_key, test, status, result):
+        with self._conn() as c:
+            c.execute("INSERT INTO test_results(run_id, created_at, target, rel, model_key, test, status, result) "
+                      "VALUES (?,?,?,?,?,?,?,?)", (run_id, _now(), target, rel, model_key, test, status, json.dumps(result)))
+
+    def test_runs(self, target, limit=50):
+        with self._conn() as c:
+            rows = c.execute("SELECT r.*, (SELECT COUNT(*) FROM test_results t WHERE t.run_id = r.id) AS results "
+                             "FROM test_runs r WHERE target = ? ORDER BY id DESC LIMIT ?", (target, limit)).fetchall()
+        return [dict(r, plan=json.loads(r["plan"])) for r in rows]
+
+    def test_results(self, target):
+        """Every stored test result for a machine, oldest first."""
+        with self._conn() as c:
+            rows = c.execute("SELECT run_id, created_at, rel, model_key, test, status, result FROM test_results "
+                             "WHERE target = ? ORDER BY id", (target,)).fetchall()
+        return [dict(r, result=json.loads(r["result"])) for r in rows]

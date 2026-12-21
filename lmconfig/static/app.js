@@ -72,7 +72,98 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + b.dataset.tab));
   if (b.dataset.tab === "history") loadHistory();
   if (b.dataset.tab === "settings") loadSettings();
+  if (b.dataset.tab === "testing") loadTesting();
+  if (b.dataset.tab === "reports") loadReports();
 }));
+const openTab = (name) => document.querySelector(`nav button[data-tab="${name}"]`).click();
+
+// ---------------------------------------------------------------- background tasks
+// Long tasks run on the server, one at a time. This panel shows each one's stage, a progress
+// bar and the time left, and picks them up again when the page is reopened.
+const jobWaiters = new Map();  // job id -> { resolve, reject } for tasks this page is waiting on
+const dismissedJobs = new Set(JSON.parse(localStorage.getItem("lmconfig-dismissed-jobs") || "[]"));
+let jobsTimer = null, jobsMin = false, lastJobs = [];
+const isActive = (j) => j.status === "queued" || j.status === "running";
+const jobKey = (j) => j.id + "@" + j.created_at;
+const jobPct = (j) => j.total ? Math.min(j.status === "done" ? 100 : 99, Math.floor((100 * j.step) / j.total)) : null;
+function dur(s) {
+  if (s == null) return "";
+  s = Math.round(s);
+  if (s < 60) return `${s} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}
+
+async function pollJobs() {
+  clearTimeout(jobsTimer);
+  try { lastJobs = (await api("/api/jobs")).jobs; } catch (e) { /* the app may be restarting: keep the last view */ }
+  for (const j of lastJobs) {
+    const w = jobWaiters.get(j.id);
+    if (!w || isActive(j)) continue;
+    jobWaiters.delete(j.id);
+    if (j.status === "done") api("/api/job?id=" + j.id).then((full) => w.resolve(full.result), w.reject);
+    else w.reject(new Error(j.status === "cancelled" ? "Stopped." : j.error || "Failed."));
+  }
+  renderJobs();
+  jobsTimer = setTimeout(pollJobs, lastJobs.some(isActive) || jobWaiters.size ? 1000 : 10000);
+}
+
+// Start a long task and wait for its result; the panel shows its progress meanwhile.
+async function runJob(path, body) {
+  const r = await api(path, body);
+  const done = new Promise((resolve, reject) => jobWaiters.set(r.job.id, { resolve, reject }));
+  pollJobs();
+  return done;
+}
+
+function renderJobs() {
+  const box = $("#jobs");
+  const active = lastJobs.filter(isActive);
+  const finished = lastJobs.filter((j) => !isActive(j) && !dismissedJobs.has(jobKey(j))).slice(0, 4);
+  const running = active.find((j) => j.status === "running");
+  const pct = running ? jobPct(running) : null;
+  document.title = running ? `${pct != null ? pct + "% · " : ""}${running.kind === "tests" ? "Testing" : "Working"} · lmstudio.config` : "lmstudio.config";
+  box.classList.toggle("hidden", !active.length && !finished.length);
+  box.classList.toggle("min", jobsMin);
+  if (!active.length && !finished.length) return;
+  const label = active.length ? `${active.length === 1 ? "1 task" : active.length + " tasks"} in progress` + (jobsMin && pct != null ? ` · ${pct}%` : "") : "Background tasks";
+  box.replaceChildren(...[
+    h("div", { class: "jobs-head" }, running ? h("span", { class: "spinner big", "aria-hidden": "true" }) : null, h("span", { class: "grow" }, label),
+      h("button", { title: jobsMin ? "Show the progress details." : "Shrink this panel to one line. The tasks keep running.", onclick: () => { jobsMin = !jobsMin; renderJobs(); } }, jobsMin ? "Show" : "Hide")),
+    ...active.map(jobCard), ...finished.map(jobCard),
+    active.length ? h("p", { class: "jobs-note" }, "Runs by itself: you can use other tabs, or close this page and come back. Keep the app's own window open until it finishes.") : null].filter(Boolean));
+}
+
+function jobCard(j) {
+  const pct = jobPct(j);
+  const card = h("div", { class: "job" }, h("div", { class: "job-title" }, j.title));
+  if (isActive(j)) {
+    const bar = h("span");
+    if (pct != null) bar.style.width = Math.max(2, pct) + "%";
+    card.append(
+      h("div", { class: "job-stage" }, j.status === "queued" ? "Queued: starts when the task above finishes." : j.stage),
+      h("div", { class: "progress" + (pct == null || j.status === "queued" ? " indeterminate" : ""), role: "progressbar", "aria-label": j.title, "aria-valuemin": 0, "aria-valuemax": 100, "aria-valuenow": pct ?? false }, bar),
+      h("div", { class: "job-meta" },
+        pct != null && j.status === "running" ? h("b", {}, pct + "%") : null,
+        j.elapsed_s != null ? h("span", {}, dur(j.elapsed_s) + " so far") : null,
+        j.eta_s != null ? h("span", { title: "Estimated from the steps done so far (or from measured speeds before the first step finishes)." }, "about " + dur(j.eta_s) + " left") : null,
+        h("button", { title: "Stop this task. The test copy of the model is unloaded, any settings file it swapped is put back, and results so far are kept.", disabled: j.cancel_requested, onclick: (e) => stopJob(e.target, j) }, j.cancel_requested ? "Stopping…" : "Stop")));
+  } else {
+    const text = { done: "✓ Finished", failed: "✗ Failed", cancelled: "■ Stopped" }[j.status] + (j.error ? ": " + j.error : "");
+    card.append(h("div", { class: "job-stage " + (j.status === "done" ? "good-text" : j.status === "failed" ? "bad-text" : "muted") }, text),
+      h("div", { class: "job-meta" }, j.finished_at ? h("span", {}, new Date(j.finished_at).toLocaleString()) : null,
+        j.kind === "tests" ? h("button", { title: "See the charts for these results.", onclick: () => openTab("reports") }, "Open reports") : null,
+        h("button", { title: "Remove this from the panel.", onclick: () => { dismissedJobs.add(jobKey(j)); localStorage.setItem("lmconfig-dismissed-jobs", JSON.stringify([...dismissedJobs].slice(-100))); renderJobs(); } }, "Dismiss")));
+  }
+  return card;
+}
+
+async function stopJob(btn, j) {
+  if (!confirm(`Stop "${j.title}"?\n\nThe test copy of the model is unloaded and any settings file it swapped is put back. Results finished so far are kept.`)) return;
+  btn.disabled = true;
+  try { await api("/api/job/cancel", { id: j.id }); } catch (e) { status(e.message, "bad-text"); }
+  pollJobs();
+}
 
 // ---------------------------------------------------------------- models
 let scan = null;
@@ -81,6 +172,7 @@ $("#scan").addEventListener("click", (e) => busy(e.target, "Scanning…", async 
   scan = await api("/api/scan", {});
   renderModels();
   status("Scanned " + scan.target, "good-text");
+  notePutBack(scan);
 }));
 
 function renderModels() {
@@ -293,10 +385,10 @@ async function runDraftBenchmark(btn, v) {
   if (!s.installed && !(await installSdk(btn))) return;
   const n = v.draft_candidates.length;
   const extra = Math.max(...v.draft_candidates.map((c) => c.weights_bytes));
-  if (!confirm(`Benchmark draft models for ${v.concrete}?\n\nThe model is loaded ${n + 1} times at 8K context (alone, then with ${n === 1 ? "the draft model" : "each of " + n + " draft models"}), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes + extra)} of free memory. No settings are changed.`)) return;
+  if (!confirm(`Benchmark draft models for ${v.concrete}?\n\nThe model is loaded ${n + 1} times at 8K context (alone, then with ${n === 1 ? "the draft model" : "each of " + n + " draft models"}), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes + extra)} of free memory. No settings are changed.\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
   await busy(btn, "Benchmarking draft models…", async () => {
     status("Benchmarking draft models for " + v.concrete + "…");
-    const r = await api("/api/benchmark/draft", { rel: v.rel });
+    const r = await runJob("/api/benchmark/draft", { rel: v.rel });
     status(r.explanation, r.recommend ? "good-text" : "muted");
     await rescan();
   });
@@ -305,10 +397,10 @@ async function runDraftBenchmark(btn, v) {
 async function runMtpBenchmark(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two.` + (v.selected_variant ? "" : "\n\nThis variant isn't selected in LM Studio, so MTP is switched in its settings file for the test. The file is backed up first and put back afterwards."))) return;
+  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two. Progress shows in the panel at the bottom right.` + (v.selected_variant ? "" : "\n\nThis variant isn't selected in LM Studio, so MTP is switched in its settings file for the test. The file is backed up first and put back afterwards."))) return;
   await busy(btn, "Benchmarking MTP…", async () => {
     status("Benchmarking Draft MTP for " + v.concrete + "…");
-    const r = await api("/api/benchmark/mtp", { rel: v.rel });
+    const r = await runJob("/api/benchmark/mtp", { rel: v.rel });
     status(r.explanation, r.recommend ? "good-text" : "muted");
     await rescan();
   });
@@ -326,6 +418,10 @@ async function rescan() {
   activity(+1);
   try { scan = await api("/api/scan", {}); renderModels(); }
   finally { activity(-1); }
+}
+// Settings files a test had swapped out when the app was closed mid-test are put back at scan time.
+function notePutBack(r) {
+  if (r.restored_pending && r.restored_pending.length) status(`Put back ${r.restored_pending.length} settings file(s) that a test had swapped out when the app was closed mid-test (recorded in History).`, "good-text");
 }
 
 // ---------------------------------------------------------------- before / after comparison
@@ -437,10 +533,10 @@ function compareBlock(v) {
 async function runCompare(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Compare ${v.concrete} before and after?\n\nThe model is loaded twice at an 8K test context (once with each settings file), runs two test prompts each time, and is unloaded. Its live settings file is backed up and put back afterwards. Don't load this model in LM Studio until it finishes (about a minute).`)) return;
+  if (!confirm(`Compare ${v.concrete} before and after?\n\nThe model is loaded twice at an 8K test context (once with each settings file), runs two test prompts each time, and is unloaded. Its live settings file is backed up and put back afterwards. Don't load this model in LM Studio until it finishes (about a minute).\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
   await busy(btn, "Comparing…", async () => {
     status("Benchmarking " + v.concrete + " before and after…");
-    const r = await api("/api/compare", { rel: v.rel });
+    const r = await runJob("/api/compare", { rel: v.rel });
     status(r.restored ? "Comparison done; live settings file put back." : "Comparison done, but the live settings file could not be verified: check History.", r.restored ? "good-text" : "bad-text");
     await rescan();
   });
@@ -497,8 +593,8 @@ async function runBenchmark(btn, v) {
   if (!confirm(`Load ${v.concrete} with the proposed settings, run a ~3,000-token test prompt, then unload it?\n\nThis uses up to ${gib(v.weights_bytes)} of extra memory while it runs.`)) return;
   const out = document.getElementById("bench-" + CSS.escape(v.rel));
   await busy(btn, "Benchmarking…", async () => {
-    out.textContent = "loading…";
-    const r = await api("/api/benchmark", { rel: v.rel });
+    out.textContent = "running: see the progress panel at the bottom right…";
+    const r = await runJob("/api/benchmark", { rel: v.rel });
     out.textContent = speedText(r);
   });
 }
@@ -602,6 +698,7 @@ async function restore(btn, s, rel) {
 }
 
 refreshSdk().catch(() => {});
+pollJobs();
 
 // ---------------------------------------------------------------- theme
 const themeSelect = $("#theme");
@@ -611,3 +708,133 @@ themeSelect.addEventListener("change", async () => {
   try { await api("/api/settings", { theme: themeSelect.value }); }
   catch (e) { status("Couldn't save the theme: " + e.message, "bad-text"); }
 });
+
+// ---------------------------------------------------------------- testing
+let testing = null;  // what /api/tests returned: tests, presets, models (with time estimates), past runs
+const picked = { tests: new Set(), rels: new Set(), preset: null };
+const KIND_TITLES = { speed: "Speed and memory", quality: "Quality: fixed questions, graded automatically", context: "Long context", speedup: "Speed-ups" };
+const PRESET_INFO = {
+  quick: ["Quick", "Speed, memory and the agent basics: tool calling, JSON, instructions."],
+  standard: ["Standard", "Quick, plus prompt reading speed, recall at 8K and 32K, reasoning, coding and parallel requests."],
+  full: ["Full", "Everything, including recall at 128K and 256K and the speed-up tests. Hours, not minutes."],
+};
+const shortName = (rel) => (rel || "").replace(/\.json$/, "").split("/").pop();
+
+async function loadTesting() {
+  const box = $("#testing");
+  try {
+    if (!scan) {
+      box.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Reading your models from LM Studio…"));
+      scan = await api("/api/scan", {});
+      renderModels();
+      notePutBack(scan);
+    }
+    testing = await api("/api/tests");
+  } catch (e) { box.replaceChildren(h("p", { class: "bad-text" }, e.message)); return; }
+  if (!picked.tests.size && !picked.preset) {
+    setPreset("standard", false);
+    testing.models.filter((m) => m.selected).forEach((m) => picked.rels.add(m.rel));
+  }
+  for (const rel of [...picked.rels]) if (!testing.models.some((m) => m.rel === rel)) picked.rels.delete(rel);
+  renderTesting();
+}
+
+function setPreset(p, render = true) {
+  picked.preset = p;
+  picked.tests = new Set(testing.presets[p]);
+  if (render) renderTesting();
+}
+
+// Seconds for the picked tests on one model: each applicable test, plus the shared 16K load.
+function modelSeconds(m, tests) {
+  let s = 0, base = false;
+  for (const t of tests) if (m.estimate[t] != null) { s += m.estimate[t]; if (!["prefill_long", "recall_long", "mtp", "draft"].includes(t)) base = true; }
+  return s + (base ? m.estimate._load || 0 : 0);
+}
+const pickedModels = () => testing.models.filter((m) => picked.rels.has(m.rel));
+const totalSeconds = (tests) => pickedModels().reduce((a, m) => a + modelSeconds(m, tests), 0);
+
+function renderTesting() {
+  const box = $("#testing");
+  const models = pickedModels();
+  const presets = h("div", { class: "presets" }, Object.keys(PRESET_INFO).map((p) =>
+    h("button", { class: picked.preset === p ? "on" : "", title: PRESET_INFO[p][1], onclick: () => setPreset(p) },
+      PRESET_INFO[p][0], h("small", {}, models.length ? "about " + dur(totalSeconds(testing.presets[p])) : "pick models below"))));
+
+  const groups = Object.keys(KIND_TITLES).map((kind) => {
+    const tests = testing.tests.filter((t) => t.kind === kind);
+    return [h("div", { class: "group-title" }, KIND_TITLES[kind]), h("div", { class: "checklist" }, tests.map((t) => {
+      const runs = models.filter((m) => m.estimate[t.id] != null);
+      const secs = runs.reduce((a, m) => a + m.estimate[t.id], 0);
+      const cb = h("input", { type: "checkbox", checked: picked.tests.has(t.id), onchange: (e) => { e.target.checked ? picked.tests.add(t.id) : picked.tests.delete(t.id); picked.preset = null; renderTesting(); } });
+      const na = models.length - runs.length;
+      return h("label", { title: t.about, class: runs.length || !models.length ? "" : "off" }, cb,
+        h("span", {}, h("span", { class: "t-name" }, t.name), h("small", {}, t.about),
+          na ? h("small", { class: "warn-text" }, `Doesn't apply to ${na} of the picked model${na === 1 ? "" : "s"}: ${[...new Set(models.filter((m) => m.estimate[t.id] == null).map((m) => m.skip[t.id] || "not applicable"))].join(" ")}`) : null),
+        h("span", { class: "t-time" }, runs.length ? "~" + dur(secs) : "–"));
+    }))];
+  });
+
+  const modelList = h("div", { class: "checklist" }, testing.models.map((m) => {
+    const cb = h("input", { type: "checkbox", checked: picked.rels.has(m.rel), onchange: (e) => { e.target.checked ? picked.rels.add(m.rel) : picked.rels.delete(m.rel); renderTesting(); } });
+    return h("label", { title: m.concrete }, cb,
+      h("span", {}, h("span", { class: "t-name" }, shortName(m.rel)),
+        h("small", {}, [(m.format || "").toUpperCase(), gib(m.weights_bytes), "max " + tok(m.model_max_context), m.selected ? "selected in LM Studio" : "other variant: loaded by file name"].join(" · ")),
+        m.measured_speed ? null : h("small", {}, "Speed not measured yet, so its time is a guess.")),
+      h("span", { class: "t-time" }, picked.tests.size ? "~" + dur(modelSeconds(m, [...picked.tests])) : ""));
+  }));
+
+  const total = totalSeconds([...picked.tests]);
+  const long = total > 30 * 60;
+  const busyTests = lastJobs.find((j) => j.kind === "tests" && isActive(j));
+  const canRun = picked.tests.size && models.length;
+  const runBox = h("div", { class: "run-box" + (long ? " long" : "") },
+    h("div", { class: "grow" },
+      h("b", { class: "big" }, canRun ? `${picked.tests.size} test${picked.tests.size === 1 ? "" : "s"} on ${models.length} model${models.length === 1 ? "" : "s"} · about ${dur(total)}` : "Pick at least one test and one model"),
+      h("div", { class: long ? "warn-text" : "muted" }, long
+        ? "This is a long run. It works in the background: start it, then come back to the Reports tab later. The estimate is rough; models that think before answering take longer."
+        : "A rough estimate from each model's measured speed. Models that think before answering take longer."),
+      busyTests ? h("div", { class: "warn-text" }, "A test run is already in progress: a new one waits until it finishes.") : null),
+    h("button", { class: "primary", disabled: !canRun, title: "Start the tests in the background. You can watch progress in the panel at the bottom right, or leave and come back.", onclick: (e) => runTests(e.target, total) }, "Run tests"));
+
+  const runs = testing.runs.length ? h("table", {},
+    h("tr", {}, h("th", {}, "Started"), h("th", {}, "Preset"), h("th", {}, "Tests"), h("th", {}, "Models"), h("th", {}, "Results"), h("th", {}, "Status"), h("th", {}, "Took")),
+    testing.runs.map((r) => h("tr", {}, h("td", {}, new Date(r.created_at).toLocaleString()), h("td", {}, r.preset || "custom"),
+      h("td", { title: r.plan.tests.join(", ") }, r.plan.tests.length), h("td", { title: r.plan.rels.map(shortName).join(", ") }, r.plan.rels.length),
+      h("td", {}, r.results), h("td", { class: r.status === "done" ? "good-text" : r.status === "running" ? "" : "warn-text", title: r.note || "" }, r.status + (r.note ? " ⓘ" : "")),
+      h("td", {}, r.finished_at ? dur((new Date(r.finished_at) - new Date(r.created_at)) / 1000) : "")))) : h("p", { class: "muted" }, "No test runs yet.");
+
+  box.replaceChildren(
+    h("div", { class: "card" }, h("h3", {}, "1. Pick a preset, or tick tests yourself"), presets, ...groups.flat()),
+    h("div", { class: "card" }, h("h3", {}, "2. Pick models"),
+      h("div", { class: "bar" },
+        h("button", { title: "Tick every model and variant in the library.", onclick: () => { testing.models.forEach((m) => picked.rels.add(m.rel)); renderTesting(); } }, "All"),
+        h("button", { title: "Tick only the variant LM Studio uses for each model.", onclick: () => { picked.rels = new Set(testing.models.filter((m) => m.selected).map((m) => m.rel)); renderTesting(); } }, "Selected variants only"),
+        h("button", { title: "Untick every model.", onclick: () => { picked.rels.clear(); renderTesting(); } }, "None")),
+      modelList),
+    runBox,
+    h("div", { class: "card" }, h("h3", {}, "Past test runs"), h("p", { class: "muted" }, "Every result is kept. The reports use each model's newest result for each test."), runs));
+}
+
+async function runTests(btn, total) {
+  const models = pickedModels();
+  const msg = `Run ${picked.tests.size} test(s) on ${models.length} model(s)? About ${dur(total)}.\n\n` +
+    "• Each model is loaded on its own as a test copy, next to whatever you already have loaded, then unloaded. Models you loaded yourself are left alone.\n" +
+    "• LM Studio refuses a load that won't fit in memory: those tests are skipped and the report says why.\n" +
+    "• Don't load or unload these models in LM Studio until it finishes.\n" +
+    "• No settings are changed, except that the Draft MTP test on a variant loaded by file name switches MTP in its settings file and puts the file back afterwards.\n" +
+    "• It keeps going if you close this page. Stop it any time from the panel at the bottom right; results so far are kept.";
+  if (!confirm(msg)) return;
+  btn.disabled = true;
+  try {
+    const s = await api("/api/sdk");
+    if (!s.installed && !(await installSdk(btn))) return;
+    const done = runJob("/api/tests/run", { tests: [...picked.tests], rels: [...picked.rels], preset: picked.preset });
+    status("Tests started. Progress is in the panel at the bottom right; results appear in Reports as each test finishes.", "good-text");
+    setTimeout(() => api("/api/tests").then((t) => { testing = t; renderTesting(); }), 1500);
+    done.then(() => { status("Test run finished: see Reports.", "good-text"); if (!$("#tab-reports").classList.contains("hidden")) loadReports(); },
+      (e) => status("Test run: " + e.message, e.message === "Stopped." ? "muted" : "bad-text"))
+      .finally(() => { if (!$("#tab-testing").classList.contains("hidden")) loadTesting(); });
+  } catch (e) { status(e.message, "bad-text"); }
+  finally { btn.disabled = false; }
+}

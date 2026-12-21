@@ -6,20 +6,23 @@ Host/Origin headers must name this server (blocks DNS rebinding and CSRF).
 """
 import hmac
 import json
+import os
 import secrets
+import socket
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import discovery, optimizer, sdk_support, transport
+from . import discovery, jobs, optimizer, sdk_support, suite, transport
 from .db import History
 
 APP_DIR = Path(__file__).resolve().parent
 DATA_DIR = APP_DIR.parent / "data"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/reports.js": ("reports.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_BODY = 1024 * 1024
 
@@ -47,6 +50,8 @@ class App:
         self.plan = {}       # rel -> (model_key, load_key, variant)
         self.token = secrets.token_urlsafe(32)
         self._machines = {}  # SSH target -> machine name, for this session
+        self.jobs = jobs.Runner()
+        self.history.interrupt_running_test_runs()
 
     # -------------------------------------------------- settings
     def settings(self):
@@ -127,6 +132,7 @@ class App:
     def scan(self, _body):
         t = self.transport()
         tid = self._machine(t)
+        put_back = self._restore_pending(t, tid)
         probe = t.call("probe")
         if not probe.get("home_exists"):
             raise RuntimeError("No LM Studio folder found at %s on %s." % (probe["lmstudio_home"], tid))
@@ -167,7 +173,7 @@ class App:
         budget, why = optimizer.budget_bytes(mem, self.settings())
         return {"target": tid, "host": {k: probe[k] for k in ("os", "machine", "hostname", "downloads_folder", "downloads_mounted")},
                 "memory": mem, "budget_bytes": budget, "budget_why": why, "models": rows,
-                "orphan_configs": sorted(set(probe["configs"]) - set(self.plan))}
+                "orphan_configs": sorted(set(probe["configs"]) - set(self.plan)), "restored_pending": put_back}
 
     def _backup(self, t, configs, note):
         rows = [{"rel": rel, "before": text, "after": text} for rel, text in configs.items()]
@@ -179,6 +185,7 @@ class App:
         return {"snapshot_id": self._backup(t, configs, "Manual backup"), "files": len(configs)}
 
     def apply(self, body):
+        self._busy_guard("apply settings")
         rels = body.get("rels") or []
         with self.lock:
             chosen = {r: self.plan[r] for r in rels if r in self.plan}
@@ -200,6 +207,7 @@ class App:
         return {"snapshot_id": sid, "written": sorted(writes), "verify_failed": bad}
 
     def restore(self, body):
+        self._busy_guard("restore settings")
         snap = self.history.snapshot(int(body["snapshot_id"]))
         if not snap:
             raise ValueError("No such snapshot.")
@@ -243,26 +251,52 @@ class App:
                              "My Models, scan again, then benchmark it." % entry[2].get("concrete", rel))
         return entry
 
+    # -------------------------------------------------- long tasks (background jobs)
+    def _start(self, kind, title, rel, total, fn):
+        """Queue fn(job) as a background job with `total` progress steps; return its snapshot."""
+        def run(job):
+            job.progress("Starting", step=0, total=total)
+            return fn(job)
+        job = self.jobs.submit(kind, title, run, rel=rel)
+        return {"job": job.snapshot()}
+
+    def _busy_guard(self, what):
+        active = self.jobs.active()
+        if active:
+            raise RuntimeError("Can't %s while \"%s\" is running or queued: it may be swapping a settings file. "
+                               "Wait for it to finish, or stop it from the Jobs panel." % (what, active[0].title))
+
     def benchmark(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"))
-        result = sdk_support.benchmark(self.settings()["lmstudio_url"], load_key, variant, sdk_id=_sdk_id(variant))
-        self.history.add_benchmark(self._machine(self.transport()), variant["rel"], "speed", result)
-        return result
+        url = self.settings()["lmstudio_url"]
+
+        def work(job):
+            result = sdk_support.benchmark(url, load_key, variant, sdk_id=_sdk_id(variant), job=job)
+            self.history.add_benchmark(self._machine(self.transport()), variant["rel"], "speed", result)
+            return result
+        return self._start("speed", "Benchmark %s" % variant["concrete"], variant["rel"], sdk_support.speed_steps(), work)
 
     def benchmark_mtp(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"))
         if not variant.get("mtp_supported"):
             raise ValueError("This model has no multi-token-prediction layers.")
-        t = self.transport()
-        tid = self._machine(t)
+
+        def work(job):
+            t = self.transport()
+            return self._mtp_work(t, self._machine(t), model_key, load_key, variant, job)
+        steps = sdk_support.mtp_steps() if variant.get("selected_variant", True) else sdk_support.compare_steps(2)
+        return self._start("mtp", "Draft MTP benchmark of %s" % variant["concrete"], variant["rel"], steps, work)
+
+    def _mtp_work(self, t, tid, model_key, load_key, variant, job):
+        url = self.settings()["lmstudio_url"]
         if variant.get("selected_variant", True):  # the CLI switches MTP per load
-            result = sdk_support.mtp_benchmark(t, self.settings()["lmstudio_url"], load_key)
+            result = sdk_support.mtp_benchmark(t, url, load_key, job=job)
         else:  # loaded by name: switch MTP in its settings file, then put the file back
             live = t.call("configs").get(variant["rel"])
             sides = {"off": optimizer.with_load_field(live, optimizer.K_MTP, False),
                      "on": optimizer.with_load_field(live, optimizer.K_MTP, True)}
             measured, restored = self._swap_measure(t, tid, model_key, load_key, variant, live, sides,
-                                                    "Safety copy before a Draft MTP benchmark of %s" % variant["rel"])
+                                                    "Safety copy before a Draft MTP benchmark of %s" % variant["rel"], job)
             if not restored:
                 raise RuntimeError("MTP benchmark done, but the live settings file could not be verified: check History.")
             runs = {k: measured[k]["runs"] for k in ("off", "on")}
@@ -275,9 +309,16 @@ class App:
         drafts = [c["model_key"] for c in variant.get("draft_candidates") or []]  # never keys from the request
         if not drafts:
             raise ValueError(variant.get("draft_note") or "No compatible draft model.")
-        t = self.transport()
-        tid = self._machine(t)
-        result = sdk_support.draft_benchmark(t, self.settings()["lmstudio_url"], load_key, drafts)
+
+        def work(job):
+            t = self.transport()
+            return self._draft_work(t, self._machine(t), load_key, variant, job)
+        return self._start("draft", "Draft-model benchmark of %s" % variant["concrete"], variant["rel"],
+                           sdk_support.draft_steps(len(drafts)), work)
+
+    def _draft_work(self, t, tid, load_key, variant, job):
+        drafts = [c["model_key"] for c in variant.get("draft_candidates") or []]
+        result = sdk_support.draft_benchmark(t, self.settings()["lmstudio_url"], load_key, drafts, job=job)
         self.history.add_benchmark(tid, variant["rel"], "draft", result)
         return result
 
@@ -297,33 +338,184 @@ class App:
             return live, variant["proposed_text"], "Current", "Proposed (not applied yet)", None
         raise ValueError("Nothing to compare: this model's settings haven't been changed by the app.")
 
-    def _swap_measure(self, t, tid, model_key, load_key, variant, live, sides, note):
-        """Benchmark config texts by writing each to the live file in turn; back up and restore it."""
+    def _swap_measure(self, t, tid, model_key, load_key, variant, live, sides, note, job=sdk_support.NOJOB):
+        """Benchmark config texts by writing each to the live file in turn; back up and restore it.
+
+        The live text is also kept as a pending restore until it's back, so a file swapped out
+        when the app is closed mid-test is put back at the next scan.
+        """
         rel = variant["rel"]
         self.history.record(tid, "backup", [{"rel": rel, "model_key": model_key, "before": live, "after": live}], note)
+        self.history.set_pending(tid, rel, live)
         try:
             measured = sdk_support.compare_configs(t, self.settings()["lmstudio_url"], load_key, rel, sides,
-                                                   sdk_id=_sdk_id(variant))
+                                                   sdk_id=_sdk_id(variant), job=job)
         finally:
             restored = t.call("write", files={rel: live})["configs"].get(rel) == live
+            if restored:
+                self.history.clear_pending(tid, rel)
         return measured, restored
+
+    def _restore_pending(self, t, tid):
+        """Put back live files a test swapped out when the app was closed mid-test."""
+        pending = self.history.pending(tid)
+        if not pending or self.jobs.active():
+            return []
+        live = t.call("configs")
+        rows = [{"rel": rel, "model_key": None, "before": live.get(rel), "after": text} for rel, text in pending.items()]
+        self.history.record(tid, "restore", rows, "Put back settings a test had swapped out when the app was closed mid-test")
+        after = t.call("write", files=pending)["configs"]
+        for rel, text in pending.items():
+            if after.get(rel) == text:
+                self.history.clear_pending(tid, rel)
+        return sorted(pending)
 
     def compare(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"))
+        rel = variant["rel"]
+        t = self.transport()
+        live = t.call("configs").get(rel)
+        before, after, before_label, after_label, apply_id = self._compare_sides(t, variant, live)  # errors now, not in the job
+
+        def work(job):
+            t = self.transport()
+            tid = self._machine(t)
+            live = t.call("configs").get(rel)
+            measured, restored = self._swap_measure(t, tid, model_key, load_key, variant, live,
+                                                    {"before": before, "after": after},
+                                                    "Safety copy before a before/after benchmark of %s" % rel, job)
+            result = {"rel": rel, "test_context": 8192, "apply_snapshot_id": apply_id, "restored": restored,
+                      "settle_s": sdk_support.CONFIG_SETTLE_S,
+                      "before": dict(measured["before"], label=before_label, **optimizer.config_facts(before, variant)),
+                      "after": dict(measured["after"], label=after_label, **optimizer.config_facts(after, variant))}
+            self.history.add_benchmark(tid, rel, "compare", result)
+            return result
+        return self._start("compare", "Before/after comparison of %s" % variant["concrete"], rel,
+                           sdk_support.compare_steps(2), work)
+
+    # -------------------------------------------------- test suite and reports
+    def _rates(self, tid):
+        """Measured speeds per variant, for time estimates: the newest suite results, else benchmarks."""
+        rates = {}
+        for rel, r in self.history.latest_benchmarks(tid, "speed").items():
+            pps = (r["prompt_tokens"] / r["time_to_first_token_s"]) if r.get("prompt_tokens") and r.get("time_to_first_token_s") else None
+            rates[rel] = {"tps": r.get("tokens_per_second"), "pps": pps, "load_s": r.get("load_seconds")}
+        for row in self.history.test_results(tid):  # oldest first, so newer results win
+            res, d = row["result"], rates.setdefault(row["rel"], {})
+            if row["status"] != "ok":
+                continue
+            if row["test"] == "speed":
+                d["tps"] = res.get("tokens_per_second") or d.get("tps")
+                d["load_s"] = res.get("load_seconds") or d.get("load_s")
+            elif row["test"] == "prefill":
+                pps = [x.get("prompt_tokens_per_second") for x in (res.get("sizes") or {}).values() if x.get("prompt_tokens_per_second")]
+                if pps:
+                    d["pps"] = min(pps)
+        return rates
+
+    def _plan_copy(self):
+        with self.lock:
+            plan = dict(self.plan)
+        if not plan:
+            raise ValueError("Scan your models first: click Scan library on the Models tab.")
+        return plan
+
+    def tests_info(self, _q):
+        plan = self._plan_copy()
+        tid = self._machine(self.transport())
+        models = [{"model_key": mk, "load_key": lk, "sdk_id": _sdk_id(v), "variant": v} for mk, lk, v in plan.values()]
+        rates = self._rates(tid)
+        estimates = suite.plan_estimate(models, suite.TEST_IDS, rates)
+        out = []
+        for m in models:
+            v = m["variant"]
+            out.append({"rel": v["rel"], "model_key": m["model_key"], "concrete": v.get("concrete"), "format": v.get("format"),
+                        "selected": v.get("selected_variant", True), "weights_bytes": v.get("weights_bytes"),
+                        "model_max_context": v.get("model_max_context"),
+                        "skip": {t: suite.applicable(t, v) for t in suite.TEST_IDS if suite.applicable(t, v)},
+                        "estimate": estimates.get(v["rel"], {}), "measured_speed": v["rel"] in rates})
+        return {"tests": suite.TESTS, "presets": suite.PRESETS, "models": out,
+                "runs": self.history.test_runs(tid, limit=20), "target": tid}
+
+    def run_tests(self, body):
+        tests = [t for t in suite.TEST_IDS if t in (body.get("tests") or [])]
+        plan = self._plan_copy()
+        chosen = [plan[r] for r in body.get("rels") or [] if r in plan]
+        if not tests or not chosen:
+            raise ValueError("Choose at least one test and one model.")
+        if not sdk_support.status()["installed"]:
+            raise RuntimeError("The tests use the LM Studio SDK, which isn't installed: install it from the Models tab first.")
+        tid = self._machine(self.transport())
+        models = [{"model_key": mk, "load_key": lk, "sdk_id": _sdk_id(v), "variant": v} for mk, lk, v in chosen]
+        estimates = suite.plan_estimate(models, tests, self._rates(tid))
+        total_s = sum(sum(e.values()) for e in estimates.values())
+        preset = body.get("preset") if body.get("preset") in suite.PRESETS else "custom"
+        url = self.settings()["lmstudio_url"]
+
+        def work(job):
+            t = self.transport()
+            run_id = self.history.start_test_run(tid, preset, {"tests": tests, "rels": [m["variant"]["rel"] for m in models],
+                                                               "estimate_s": total_s})
+            ctx = suite.Context(url, t,
+                                mtp=lambda m, job: self._mtp_work(t, tid, m["model_key"], m["load_key"], m["variant"], job),
+                                draft=lambda m, job: self._draft_work(t, tid, m["load_key"], m["variant"], job),
+                                memory_estimate=_memory_estimate)
+
+            def record(rel, key, test, status, result):
+                self.history.add_test_result(run_id, tid, rel, key, test, status, result)
+            try:
+                suite.run(job, ctx, models, tests, estimates, record)
+            except BaseException as e:
+                stopped = job.cancelled
+                self.history.finish_test_run(run_id, "cancelled" if stopped else "failed",
+                                             "Stopped by you; the results up to then are kept." if stopped else str(e))
+                raise
+            self.history.finish_test_run(run_id, "done")
+            return {"run_id": run_id}
+        title = "Test run: %d test%s on %d model%s" % (len(tests), "" if len(tests) == 1 else "s", len(models), "" if len(models) == 1 else "s")
+        job = self.jobs.submit("tests", title, work, estimate_s=total_s)
+        return {"job": job.snapshot(), "estimate_s": total_s}
+
+    def reports(self, _q):
+        plan = self._plan_copy()
         t = self.transport()
         tid = self._machine(t)
-        rel = variant["rel"]
-        live = t.call("configs").get(rel)
-        before, after, before_label, after_label, apply_id = self._compare_sides(t, variant, live)
-        measured, restored = self._swap_measure(t, tid, model_key, load_key, variant, live,
-                                                {"before": before, "after": after},
-                                                "Safety copy before a before/after benchmark of %s" % rel)
-        result = {"rel": rel, "test_context": 8192, "apply_snapshot_id": apply_id, "restored": restored,
-                  "settle_s": sdk_support.CONFIG_SETTLE_S,
-                  "before": dict(measured["before"], label=before_label, **optimizer.config_facts(before, variant)),
-                  "after": dict(measured["after"], label=after_label, **optimizer.config_facts(after, variant))}
-        self.history.add_benchmark(tid, rel, "compare", result)
-        return result
+        models = {}
+        for rel, (mk, lk, v) in plan.items():
+            models[rel] = {k: v.get(k) for k in ("rel", "concrete", "format", "weights_bytes", "overhead_bytes", "kv_fixed",
+                                                 "kv_per_token", "model_max_context", "current_context", "proposed_context",
+                                                 "budget_bytes", "mtp_supported")}
+            models[rel].update(model_key=mk, selected=v.get("selected_variant", True),
+                               memory_now=optimizer.config_facts(v.get("current_text"), v).get("memory_bytes"))
+        return {"target": tid, "models": models, "results": self.history.test_results(tid),
+                "runs": self.history.test_runs(tid), "benchmarks": self.history.all_benchmarks(tid),
+                "tests": suite.TESTS}
+
+    # -------------------------------------------------- jobs API
+    def jobs_list(self, _q):
+        return {"jobs": [j.snapshot() for j in reversed(self.jobs.list())]}
+
+    def job(self, q):
+        try:
+            job = self.jobs.get(int((q.get("id") or ["0"])[0]))
+        except ValueError:
+            job = None
+        if not job:
+            raise ValueError("No such job (jobs are kept until the app is closed).")
+        return job.snapshot(with_result=True)
+
+    def job_cancel(self, body):
+        job = self.jobs.cancel(int(body.get("id") or 0))
+        if not job:
+            raise ValueError("No such job.")
+        if job.status == "running":  # unloading the test copy aborts the request in flight, so the stop is quick
+            def abort():
+                try:
+                    self.transport().call("unload", identifier=sdk_support.BENCH_ID)
+                except Exception:
+                    pass
+            threading.Thread(target=abort, daemon=True).start()
+        return job.snapshot()
 
     def set_mtp(self, body):
         model_key, load_key, variant = self._planned(body.get("rel"))
@@ -337,6 +529,13 @@ class App:
                   if measured else "Draft MTP %s (chosen without a benchmark)" % ("on" if enabled else "off"))
         self.history.set_mtp(tid, variant["rel"], enabled, reason)
         return {"rel": variant["rel"], "enabled": enabled, "reason": reason}
+
+
+def _memory_estimate(variant, ctx):
+    """The app's own memory estimate for a variant loaded at ctx tokens (None if unknown)."""
+    if not variant.get("kv_per_token") or not variant.get("weights_bytes"):
+        return None
+    return variant["weights_bytes"] + (variant.get("overhead_bytes") or 0) + (variant.get("kv_fixed") or 0) + ctx * variant["kv_per_token"]
 
 
 def _sdk_id(variant):
@@ -354,14 +553,15 @@ def _load_key(entry, variant):
 
 
 GET_ROUTES = {"/api/settings": lambda app, q: app.settings(), "/api/history": App.history_list,
-              "/api/snapshot": App.snapshot, "/api/sdk": App.sdk}
+              "/api/snapshot": App.snapshot, "/api/sdk": App.sdk, "/api/jobs": App.jobs_list, "/api/job": App.job,
+              "/api/tests": App.tests_info, "/api/reports": App.reports}
 POST_ROUTES = {"/api/settings": lambda app, b: app.save_settings(b), "/api/discover": App.discover,
                "/api/test": App.test, "/api/scan": App.scan, "/api/apply": App.apply,
                "/api/backup": App.backup, "/api/restore": App.restore,
                "/api/sdk/install": App.sdk_install, "/api/benchmark": App.benchmark,
                "/api/benchmark/mtp": App.benchmark_mtp, "/api/benchmark/draft": App.benchmark_draft,
                "/api/mtp": App.set_mtp,
-               "/api/compare": App.compare}
+               "/api/compare": App.compare, "/api/job/cancel": App.job_cancel, "/api/tests/run": App.run_tests}
 
 
 def make_handler(app, port):
@@ -459,10 +659,29 @@ def make_handler(app, port):
     return Handler
 
 
+class ExclusiveServer(ThreadingHTTPServer):
+    """Owns its port alone. Python's server sets SO_REUSEADDR, which on Windows lets a second copy
+    of the app bind the same port silently; the two then split the browser's requests between them."""
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self):
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def serve(port=8765, open_browser=True, data_dir=DATA_DIR):
-    app = App(data_dir)
-    httpd = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port))
     url = "http://127.0.0.1:%d/" % port
+    try:
+        httpd = ExclusiveServer(("127.0.0.1", port), None)
+    except OSError:
+        print("Port %d is already in use: lmstudio.config is probably already running at %s" % (port, url))
+        print("Opening that page instead. Close the other window first if you want to restart the app.")
+        if open_browser:
+            webbrowser.open(url)
+        return
+    app = App(data_dir)
+    httpd.RequestHandlerClass = make_handler(app, port)
     print("lmstudio.config running at %s  (Ctrl+C to stop)" % url)
     if open_browser:
         threading.Timer(0.5, webbrowser.open, args=(url,)).start()

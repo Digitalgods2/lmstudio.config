@@ -1,4 +1,5 @@
 import json
+import re
 import os
 import struct
 import tempfile
@@ -10,11 +11,23 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from lmconfig import agent, discovery, optimizer, sdk_support, server, transport
+from lmconfig import agent, discovery, jobs, optimizer, sdk_support, server, suite, transport
 from lmconfig.db import History
 
 GIB = 1024 ** 3
 MEM_64 = {"total_bytes": 64 * GIB, "unified": True}
+
+
+def wait_job(app, response, timeout=10):
+    """Wait for a background job started by an App method; return its result or raise its error."""
+    import time
+    job = app.jobs.get(response["job"]["id"])
+    end = time.time() + timeout
+    while job.status in ("queued", "running") and time.time() < end:
+        time.sleep(0.01)
+    if job.status != "done":
+        raise RuntimeError("job %s: %s" % (job.status, job.error))
+    return job.result
 
 
 def mlx_model(rel, size, **arch):
@@ -353,10 +366,10 @@ class DraftVerdictTests(unittest.TestCase):
     def test_server_benchmarks_only_its_own_candidates(self):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             app = server.App(d)
-            variant = {"rel": "a.json", "selected_variant": True, "draft_candidates": [{"model_key": "tiny"}]}
+            variant = {"rel": "a.json", "concrete": "a", "selected_variant": True, "draft_candidates": [{"model_key": "tiny"}]}
             app.plan = {"a.json": ("big", "big", variant)}
             with mock.patch.object(sdk_support, "draft_benchmark", return_value={"explanation": "x"}) as bench:
-                app.benchmark_draft({"rel": "a.json", "draft": "--evil"})
+                wait_job(app, app.benchmark_draft({"rel": "a.json", "draft": "--evil"}))
                 self.assertEqual(bench.call_args[0][3], ["tiny"])
             self.assertIn("a.json", app.history.latest_benchmarks("this computer", "draft"))
             app.plan["a.json"] = ("big", "big", dict(variant, draft_candidates=[], draft_note="none fit"))
@@ -570,7 +583,7 @@ class UnselectedVariantTests(unittest.TestCase):
                     for k, tps, dr in (("off", 16.0, None), ("on", 26.0, 100))}
             with mock.patch.object(app, "transport", return_value=t), mock.patch.object(app, "_machine", return_value="m"), \
                     mock.patch.object(sdk_support, "compare_configs", return_value=fake) as cmp:
-                r = app.benchmark_mtp({"rel": self.VARIANT["rel"]})
+                r = wait_job(app, app.benchmark_mtp({"rel": self.VARIANT["rel"]}))
             sides = cmp.call_args.args[4]
             self.assertEqual(json.loads(sides["off"])["load"]["fields"][-1], {"key": optimizer.K_MTP, "value": False})
             self.assertEqual(json.loads(sides["on"])["load"]["fields"][-1], {"key": optimizer.K_MTP, "value": True})
@@ -584,6 +597,297 @@ class UnselectedVariantTests(unittest.TestCase):
             app.plan = {"a.json": ("k", "k", {"rel": "a.json", "selected_variant": False, "draft_candidates": [{"model_key": "t"}]})}
             with self.assertRaisesRegex(ValueError, "selected variant"):
                 app.benchmark_draft({"rel": "a.json"})
+
+
+class JobRunnerTests(unittest.TestCase):
+    def wait(self, job, timeout=5):
+        import time
+        end = time.time() + timeout
+        while job.status in ("queued", "running") and time.time() < end:
+            time.sleep(0.01)
+        return job
+
+    def test_runs_in_order_reports_progress_and_result(self):
+        r, seen = jobs.Runner(), []
+
+        def task(n):
+            def fn(job):
+                job.progress("one", step=0, total=2)
+                job.advance("two")
+                seen.append(n)
+                snap = job.snapshot()
+                self.assertEqual((snap["step"], snap["total"], snap["status"]), (1, 2, "running"))
+                self.assertIsNotNone(snap["eta_s"])
+                return n * 10
+            return fn
+        a, b = r.submit("t", "A", task(1)), r.submit("t", "B", task(2))
+        self.assertEqual((self.wait(a).result, self.wait(b).result), (10, 20))
+        self.assertEqual(seen, [1, 2])
+        self.assertEqual([x[1] for x in a.snapshot()["log"]], ["one", "two"])
+
+    def test_stop_a_running_and_a_queued_job(self):
+        import threading
+        r, started = jobs.Runner(), threading.Event()
+
+        def slow(job):
+            started.set()
+            while True:
+                job.progress("working")  # raises Cancelled once stop is requested
+        a = r.submit("t", "A", slow)
+        b = r.submit("t", "B", lambda job: "never")
+        started.wait(2)
+        r.cancel(b.id)
+        self.assertEqual(b.status, "cancelled")
+        r.cancel(a.id)
+        self.assertEqual(self.wait(a).status, "cancelled")
+        self.assertIsNone(b.result)
+
+    def test_failure_is_reported_on_the_job(self):
+        r = jobs.Runner()
+        job = self.wait(r.submit("t", "A", lambda job: (_ for _ in ()).throw(RuntimeError("LM Studio refused"))))
+        self.assertEqual((job.status, job.error), ("failed", "LM Studio refused"))
+
+    def test_apply_is_refused_while_a_job_runs(self):
+        import threading
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            app, gate = server.App(d), threading.Event()
+            job = app.jobs.submit("t", "Long test", lambda job: gate.wait(5))
+            with self.assertRaisesRegex(RuntimeError, "Long test"):
+                app.apply({"rels": ["a.json"]})
+            gate.set()
+            self.wait(job)
+
+    def test_swapped_out_file_is_put_back_at_the_next_scan(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, \
+                mock.patch.dict(os.environ, {"LMSTUDIO_HOME": home}):
+            app = server.App(d)
+            t = app.transport()
+            t.call("write", files={"pub/m.json": "{\"swapped\": true}"})
+            app.history.set_pending(t.name, "pub/m.json", "{\"live\": true}")  # the app closed mid-test
+            self.assertEqual(app._restore_pending(t, t.name), ["pub/m.json"])
+            self.assertEqual(t.call("configs")["pub/m.json"], "{\"live\": true}")
+            self.assertEqual(app.history.pending(t.name), {})
+            self.assertEqual(app.history.snapshots()[0]["kind"], "restore")
+
+
+def tool_reply(*calls, final=""):
+    return {"final": final, "reasoning": "", "calls": [{"name": n, "args": a} for n, a in calls], "seconds": 1}
+
+
+# For every question: an answer that must pass and one that must fail.
+GRADER_CASES = {
+    "instructions": {
+        "one_word": ("Paris", "The capital is Paris."),
+        "three_bullets": ("- Red\n- Blue\n- Yellow", "- Red\n- Blue"),
+        "lowercase": ("the ocean is wide and deep.", "The ocean is wide."),
+        "word_limit": ("A small, curious animal that purrs.", "A cat is a small domesticated carnivorous mammal with soft fur, sharp claws and a short snout."),
+        "end_word": ("Apple, banana. DONE", "Apple, banana. Done"),
+        "two_sentences": ("The moon orbits Earth. However, it has no light of its own.", "The moon orbits Earth. It has no light of its own."),
+        "sorted_list": ("cat, dog, horse, zebra", "zebra, cat, dog, horse"),
+    },
+    "json": {
+        "person": ('{"name": "Ana", "age": 31}', '{"name": "Ana", "age": "31"}'),
+        "primes": ("```json\n[2, 3, 5, 7, 11]\n```", "[1, 2, 3, 5, 7]"),
+        "nested": ('{"city": "Oslo", "coords": {"lat": 59.91, "lon": 10.75}, "tags": ["fjord", "capital", "museums"]}',
+                   '{"city": "Oslo", "coords": {"lat": "59.91", "lon": 10.75}, "tags": ["fjord", "capital"]}'),
+        "escaping": ('{"quote": "She said \\"hi\\" \\\\ then left"}', '{"quote": "She said hi then left"}'),
+    },
+    "tools": {
+        "weather": (tool_reply(("get_weather", {"city": "Tokyo", "unit": "celsius"})), tool_reply(("get_weather", {"city": "Kyoto"}))),
+        "currency": (tool_reply(("convert_currency", {"amount": 250, "from_currency": "USD", "to_currency": "EUR"})),
+                     tool_reply(("convert_currency", {"amount": "250", "from_currency": "USD", "to_currency": "EUR"}))),
+        "calendar": (tool_reply(("create_event", {"title": "Dentist", "date": "2027-03-14", "time": "15:30"})),
+                     tool_reply(("create_event", {"title": "Dentist", "date": "2027-03-14", "time": "3:30"}))),
+        "two_calls": (tool_reply(("get_weather", {"city": "Paris"}), ("get_weather", {"city": "Berlin, Germany"})),
+                      tool_reply(("get_weather", {"city": "Paris"}))),
+        "no_tool": (tool_reply(final="The capital of Italy is Rome."), tool_reply(("get_weather", {"city": "Rome"}), final="Rome")),
+        "two_tools": (tool_reply(("convert_currency", {"amount": 1500, "from_currency": "JPY", "to_currency": "GBP"}), ("get_weather", {"city": "London"})),
+                      tool_reply(("convert_currency", {"amount": 1500, "from_currency": "JPY", "to_currency": "GBP"}))),
+        "missing_details": (tool_reply(final="Sure: what's the meeting called, and what date and time?"),
+                            tool_reply(("create_event", {"title": "Meeting", "date": "2027-01-01", "time": "09:00"}))),
+    },
+    "reasoning": {
+        "pens": ("18 pens is 6 groups of 3.\n12", "18 pens cost\n$18"),
+        "train": ("Arrives at\n17:35", "Arrives at\n16:35"),
+        "multiply": ("17 x 24 = 408\n408", "17 x 24\n418"),
+        "youngest": ("Carol is youngest.\nCarol", "Alice and Bob and Carol\nBob"),
+        "letters": ("s-t-r-a-w-b-e-r-r-y\n3", "two r's\n2"),
+        "rectangle": ("w=5, l=10\n50", "w=5\n15"),
+        "weekday": ("100 = 14*7 + 2\nFriday", "It is Wednesday plus 2\nThursday"),
+        "divisible": ("33 + 19 - 2*6\n40", "33 + 19 - 6\n46"),
+        "median": ("(15 + 17) / 2\n16", "middle value\n17"),
+        "tenth_prime": ("2,3,5,7,11,13,17,19,23,29\n29", "\n31"),
+    },
+    "coding": {
+        "trace_list": ("4", "3"),
+        "trace_sum": ("```\n14\n```", "30"),
+        "trace_js_sort": ("[ 1, 10, 9 ]", "[1, 9, 10]"),
+        "trace_default_arg": ("[1, 2, 3]", "[3]"),
+        "trace_round": ("2 4 0", "3 4 -1"),
+        "trace_fib": ("[0, 1, 1, 2, 3, 5, 8, 13]", "[1, 1, 2, 3, 5, 8, 13, 21]"),
+        "write_python": ("```python\ndef is_palindrome(s):\n    s = s.lower()\n    return s == s[::-1]\n```", "def palindrome(s):\n    return s == s[::-1]"),
+        "write_sql": ("SELECT name FROM customers WHERE country = 'Norway';", "SELECT * FROM customers;"),
+    },
+}
+
+
+class GraderTests(unittest.TestCase):
+    def test_every_question_has_cases_and_they_grade_correctly(self):
+        for test, items in suite.QUESTION_SETS.items():
+            self.assertEqual(sorted(i[0] for i in items), sorted(GRADER_CASES[test]), test)
+            for item_id, _prompt, _check in items:
+                good, bad = GRADER_CASES[test][item_id]
+                for answer, expected in ((good, 1), (bad, 0)):
+                    reply = answer if isinstance(answer, dict) else {"final": answer, "reasoning": "", "calls": [], "seconds": 1}
+                    with self.subTest(test=test, item=item_id, expected=expected):
+                        single = [x for x in items if x[0] == item_id]
+                        with mock.patch.dict(suite.QUESTION_SETS, {test: single}):
+                            self.assertEqual(suite.grade_set(test, lambda p, tools=None: reply)["passed"], expected)
+
+    def test_thinking_is_split_from_the_answer(self):
+        self.assertEqual(suite.split_answer({"content": "<think>hmm 12?</think>\n12"}), ("12", "hmm 12?"))
+        self.assertEqual(suite.split_answer({"content": "<think>still going"}), ("", "still going"))
+        self.assertEqual(suite.split_answer({"content": "12", "reasoning_content": "hmm"}), ("12", "hmm"))
+
+    def test_answer_lost_to_thinking_is_reported(self):
+        with mock.patch.dict(suite.QUESTION_SETS, {"reasoning": suite.REASONING[:1]}):
+            r = suite.grade_set("reasoning", lambda p, tools=None: {"final": "", "reasoning": "long", "calls": [], "seconds": 1})
+        self.assertEqual(r["passed"], 0)
+        self.assertIn("thinking", r["items"][0]["note"])
+
+    def test_recall_codes_sit_at_their_depths_and_grade(self):
+        text = suite.filler(40000, 1)
+        self.assertFalse(re.search(r"\d", text))  # no stray numbers to confuse the search
+        prompt, codes = suite.recall_prompt(text, 7)
+        doc = prompt.split("<document>")[1]
+        for color, depth in zip(suite.COLORS, suite.DEPTHS):
+            at = doc.index("for the %s locker is %s" % (color, codes[color])) / len(doc)
+            self.assertAlmostEqual(at, depth, delta=0.02)
+        self.assertEqual(suite.grade_recall("red=%s, green=%s, blue=0000" % (codes["red"], codes["green"]), codes)["found"], 2)
+
+    def test_presets_grow_and_skips_explain_themselves(self):
+        self.assertTrue(set(suite.PRESETS["quick"]) < set(suite.PRESETS["standard"]) < set(suite.PRESETS["full"]))
+        self.assertEqual(suite.PRESETS["full"], suite.TEST_IDS)
+        v = {"rel": "a", "model_max_context": 32768, "mtp_supported": False}
+        self.assertIn("multi-token", suite.applicable("mtp", v))
+        self.assertIn("too short", suite.applicable("recall_long", v))
+        self.assertIsNone(suite.applicable("recall", v))  # 8K still fits
+        self.assertIn("selected", suite.applicable("draft", dict(v, draft_candidates=[{}], selected_variant=False)))
+
+    def test_estimates_use_measured_speed(self):
+        v = {"rel": "a", "model_max_context": 10 ** 6}
+        slow = suite.plan_estimate([{"variant": v}], ["speed", "reasoning"], {"a": {"tps": 10}})["a"]
+        fast = suite.plan_estimate([{"variant": v}], ["speed", "reasoning"], {"a": {"tps": 100}})["a"]
+        self.assertGreater(slow["reasoning"], 5 * fast["reasoning"])
+        self.assertIn("_load", slow)
+
+
+class FakeStats:
+    def __init__(self, prompt_tokens):
+        self.tokens_per_second, self.time_to_first_token_sec = 50.0, prompt_tokens / 2000.0
+        self.predicted_tokens_count, self.prompt_tokens_count = 100, prompt_tokens
+
+
+class FakeModel:
+    def count_tokens(self, text):
+        return len(text) // 4
+
+    def respond(self, prompt, config=None):
+        return mock.Mock(stats=FakeStats(len(prompt) // 4))
+
+    def unload(self):
+        pass
+
+
+class FakeLms:
+    """Stands in for the lmstudio module: loads succeed up to max_ctx tokens."""
+    def __init__(self, max_ctx, loaded=()):
+        self.loads, self.max_ctx, self.loaded = [], max_ctx, loaded
+
+    def Client(self, host):
+        lms = self
+
+        class C:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            class llm:
+                @staticmethod
+                def load_new_instance(key, ident, ttl=None, config=None):
+                    lms.loads.append(config["contextLength"])
+                    if config["contextLength"] > lms.max_ctx:
+                        raise RuntimeError("not enough memory")
+                    return FakeModel()
+
+                @staticmethod
+                def list_loaded():
+                    return [mock.Mock(get_info=lambda k=k: mock.Mock(model_key=k, identifier=k)) for k in lms.loaded]
+        return C()
+
+
+class SuiteRunTests(unittest.TestCase):
+    def run_suite(self, tests, variant, fake, chat):
+        job, records = jobs.Job(1, "tests", "t"), []
+        job._t0 = 0
+        transport_ = mock.Mock()
+        transport_.call.side_effect = lambda op, **kw: {"used_bytes": 10 * 2 ** 30} if op == "memstat" else {}
+        m = {"model_key": "pub/m", "load_key": "pub/m", "sdk_id": None, "variant": variant}
+        ctx = suite.Context("http://x:1234", transport_, memory_estimate=lambda v, c: 123)
+        est = suite.plan_estimate([m], tests, {})
+        with mock.patch.object(suite.importlib, "import_module", return_value=fake), mock.patch.object(suite, "chat", side_effect=chat):
+            suite.run(job, ctx, [m], tests, est, lambda *a: records.append(a))
+        return job, {(r[2], r[3]): r[4] for r in records}
+
+    def test_runs_skips_and_records_failures(self):
+        variant = {"rel": "pub/m.json", "concrete": "pub/m", "model_max_context": 65536, "weights_bytes": 2 ** 30}
+
+        def chat(url, messages, tools=None, **kw):
+            prompt = messages[-1]["content"]
+            if "locker" in prompt:  # recall: answer with every code in the prompt
+                return {"final": " ".join(re.findall(r"locker is (\d{4})", prompt)), "reasoning": "", "calls": [], "seconds": 1}
+            if "17 multiplied" in prompt:
+                raise RuntimeError("model crashed")
+            return {"final": "12", "reasoning": "", "calls": [], "seconds": 1}
+        job, rec = self.run_suite(["speed", "memory", "reasoning", "recall", "recall_long", "mtp"], variant, FakeLms(65536), chat)
+        self.assertIn(("speed", "ok"), rec)
+        self.assertEqual(rec[("memory", "ok")]["estimate_bytes"], 123)
+        self.assertIn("crashed", rec[("reasoning", "failed")]["error"])  # recorded, and the run went on
+        self.assertEqual({k: v["found"] for k, v in rec[("recall", "ok")]["sizes"].items()}, {8192: 3, 32768: 3})
+        self.assertIn("too short", rec[("recall_long", "skipped")]["reason"])
+        self.assertIn("multi-token", rec[("mtp", "skipped")]["reason"])
+        self.assertEqual(job.step, job.total)  # the bar ends full
+
+    def test_refused_load_skips_with_the_reason_and_memory_is_not_faked(self):
+        variant = {"rel": "pub/m.json", "concrete": "pub/m", "model_max_context": 300000, "weights_bytes": 2 ** 30}
+        chat = lambda url, messages, tools=None, **kw: {"final": "x", "reasoning": "", "calls": [], "seconds": 1}
+        _job, rec = self.run_suite(["memory", "recall_long"], variant, FakeLms(65536, loaded=["pub/m"]), chat)
+        self.assertIn("already loaded", rec[("memory", "skipped")]["reason"])
+        sizes = rec[("recall_long", "ok")]["sizes"]
+        self.assertTrue(all("not enough memory" in sizes[s]["skipped"] for s in (131072, 262144)))
+
+
+class SinglePortTests(unittest.TestCase):
+    def test_a_second_copy_cannot_share_the_port(self):
+        first = server.ExclusiveServer(("127.0.0.1", 0), None)
+        try:
+            port = first.server_address[1]
+            with self.assertRaises(OSError):
+                server.ExclusiveServer(("127.0.0.1", port), None)
+        finally:
+            first.server_close()
+
+    def test_second_launch_opens_the_running_app_instead(self):
+        first = server.ExclusiveServer(("127.0.0.1", 0), None)
+        try:
+            with mock.patch.object(server.webbrowser, "open") as opened, mock.patch.object(server, "App") as app:
+                server.serve(first.server_address[1], open_browser=True)
+            opened.assert_called_once()
+            app.assert_not_called()  # no second app, no second database connection
+        finally:
+            first.server_close()
 
 
 class BenchmarkStoreTests(unittest.TestCase):

@@ -443,13 +443,43 @@ def unload(req):
     return {"unloaded": code == 0, "message": lines[-1] if lines else ""}
 
 
+def memstat(_req):
+    """Memory in use on this computer right now, to measure what a loaded model takes."""
+    system = platform.system()
+    if system == "Darwin":  # what Activity Monitor counts as used: active + wired + compressed
+        out = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=10).stdout
+        page = int(re.search(r"page size of (\d+)", out).group(1))
+        pages = {m.group(1): int(m.group(2)) for m in re.finditer(r'^"?([^:"]+)"?:\s+(\d+)\.', out, re.M)}
+        used = sum(pages.get(k, 0) for k in ("Pages active", "Pages wired down", "Pages occupied by compressor")) * page
+    elif system == "Linux":
+        with open("/proc/meminfo") as f:
+            kb = {line.split(":")[0]: int(line.split()[1]) for line in f if line.split()[1:2] and line.split()[1].isdigit()}
+        used = (kb["MemTotal"] - kb.get("MemAvailable", kb.get("MemFree", 0))) * 1024
+    elif system == "Windows":
+        import ctypes
+
+        class MS(ctypes.Structure):
+            _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        ms = MS()
+        ms.dwLength = ctypes.sizeof(MS)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms))
+        used = int(ms.ullTotalPhys - ms.ullAvailPhys)
+    else:
+        raise RuntimeError("Can't read memory use on %s" % system)
+    return {"used_bytes": used}
+
+
 def whoami(_req):
     import getpass
     return {"hostname": platform.node(), "user": getpass.getuser()}
 
 
 OPS = {"whoami": whoami, "probe": probe, "write": write, "estimate": estimate, "configs": lambda _req: read_configs(),
-       "load": load, "unload": unload}
+       "load": load, "unload": unload, "memstat": memstat}
 
 
 def handle(req):

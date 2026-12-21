@@ -24,6 +24,8 @@ It runs on **Windows and macOS** (Linux too). It needs only Python 3.10+; the co
 | **Compare before vs after** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
 | **Draft MTP** (optional) | For models with multi-token-prediction layers, measures speed with Draft MTP off and on, and lets you turn it on only if it actually helps on your machine. |
 | **Draft models** (optional) | Finds smaller models in your library that can draft tokens for a bigger one (same vocabulary), and measures whether any of them actually speeds it up. |
+| **Testing** (optional) | Runs a suite of tests on the models you pick, in the background: speed, real memory use, prompt reading, long-context recall, parallel requests, tool calling, JSON, instruction following, reasoning, coding and the speed-ups. |
+| **Reports** | Charts that compare your models: fastest, best for agents, largest usable context, memory, quality, speed vs quality, load time, speed-up gains, variant face-offs and speed over time. Every chart has a table view and a CSV download. |
 
 ### How settings are chosen
 
@@ -147,6 +149,50 @@ The **Speed summary** at the top of the Models page shows each model's newest me
 
 Hover over any button, option or field to see what it does.
 
+### Background tasks and progress
+
+Benchmarks, comparisons and test runs run in the background, one at a time. A panel at the bottom right shows each task's current step, a progress bar, the time so far and the time left, and has a **Stop** button. The browser tab's title shows the percentage too. You can switch tabs or close the page and come back: the task keeps running as long as the app's own window (`run.bat` or `run.sh`) stays open, and the computer running the app is kept awake meanwhile.
+
+**Stop** unloads the test copy of the model at once, puts back any settings file the task had swapped, and keeps every result finished so far. If the app is closed in the middle of a task that had swapped a settings file, the next scan puts that file back and records it in History. Applying or restoring settings waits until no task is running.
+
+### Testing
+
+Open **Testing**, pick a preset (or tick tests yourself), pick models and click **Run tests**. Each test shows a time estimate for the models you picked, based on their measured speed; longer runs get a clear warning. The models are tested one at a time: each is loaded as a test copy next to whatever you already have loaded, then unloaded. Models you loaded yourself are left alone, and LM Studio refuses any load that won't fit in memory, in which case those tests are skipped with the reason.
+
+| Test | What it measures | Preset |
+|---|---|---|
+| Generation speed | Tokens per second over three ~400-word answers, the spread between runs, time to first word and load time | Quick |
+| Real memory use | The change in the computer's used memory with the model loaded at a 16K test context, next to the app's estimate. Skipped when you already have the same model loaded, because a test copy shares its weights | Quick |
+| Instruction following | 7 exact format rules (one word, three bullets, lowercase, word limit, closing word, two sentences with a set opening, a sorted list) | Quick |
+| Structured output (JSON) | 4 requests for JSON of a given shape, one needing escaped quotes and a backslash | Quick |
+| Tool calling | 7 requests with three made-up tools: the right tool with valid arguments, two calls when two are needed, no call when none is needed, and asking rather than inventing missing details. Nothing is actually called | Quick |
+| Prompt reading speed | Time to first word and reading rate for 1K and 8K-token prompts | Standard |
+| Long-context recall (8K, 32K) | Hides three codes at 10%, 50% and 90% of a long document and asks for them back | Standard |
+| Reasoning and maths | 10 short problems with exact answers | Standard |
+| Coding | 6 "what does this code print?" questions, a Python function checked for valid syntax and name, and an SQL query. Code a model writes is never run | Standard |
+| Several requests at once | Total and per-request speed with 1, 2 and 4 requests at the same time | Standard |
+| Prompt reading at 32K | The reading test with a 32K-token prompt | Full |
+| Long-context recall (128K, 256K) | The recall test at 128K and 256K, where the model and memory allow | Full |
+| Draft MTP / draft-model speed-up | The same tests as the buttons on the Models page | Full |
+
+Quality answers are graded by fixed rules in `lmconfig/suite.py`, with the model's thinking separated from its answer. The question sets are small, so treat the scores as a way to rank your own models, not as a substitute for published benchmarks. Every result is stored in the history database with its date; the reports use each model's newest result.
+
+### Reports
+
+**Reports** starts with four headline figures (best for agents, fastest, longest proven context, most accurate) and an overview table you can sort by any column, then one chart per question:
+
+- **Fastest models**: generation speed, with the slowest and fastest run.
+- **Prompt reading speed** and **Time to first word** at 1K, 8K and 32K tokens.
+- **Largest context: allowed vs proven**: the model's maximum, your setting and the longest document in which it found all three codes.
+- **Long-context recall map**: codes found at each length.
+- **Memory footprint at your settings** (weights, KV cache and runtime against your budget) and **Measured vs estimated memory**.
+- **Speed per GB of memory**.
+- **Quality scorecard** by category (hover a cell to see which questions it missed) and **Speed vs quality**, which rings the models that nothing else beats on both.
+- **Best for agents**: a weighted score from tool calling, recall, speed, context length and JSON/instructions. You can change the weights on the page.
+- **Several requests at once**, **Load time**, **Speed-up gains** (Draft MTP, draft models, other variants), **Variant face-off** and **Speed over time**.
+
+**Export all results (CSV)** downloads every stored result.
+
 ### Before vs after
 
 Every model the app has changed gets a **Compare before vs after** button. It:
@@ -213,6 +259,8 @@ Draft models help most when the big model is dense and slow per token. For examp
 - **Benchmark loads at the proposed context.** For a GGUF model that means reserving the full KV cache, so LM Studio may refuse the load if other models are using the memory. The MTP, draft-model and before/after tests use an 8K test context instead.
 - **Draft MTP** is never turned on automatically: you choose it after benchmarking.
 - **Draft models** are benchmarked for GGUF models only, and the app doesn't set them: you pick one in LM Studio if the benchmark recommends it.
+- **Test results depend on what else is running.** Tests load a second copy of each model next to whatever you have loaded, so speeds are measured under your real conditions. For the cleanest numbers, unload other models in LM Studio first. Memory is measured for the whole computer, so other apps can nudge it.
+- **Times are estimates.** Models that think before answering can take several times longer than the estimate on the quality tests, and the 128K and 256K recall tests can take many minutes each on slower models.
 - **Comparisons briefly swap the settings file.** While a comparison runs (about a minute), don't load that model in LM Studio yourself, or it may pick up the "before" settings. The app waits a few seconds after each swap, because LM Studio can load the previous file if a model loads immediately after the file changes. Comparisons measured before that fix are marked on their card and left out of the speed summary.
 
 ## Development
@@ -221,7 +269,7 @@ Draft models help most when the big model is dense and slow per token. For examp
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions runs them on Windows and macOS with Python 3.10 and 3.13 on every push. The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, and the server's security guards. They use only the standard library.
+GitHub Actions runs them on Windows and macOS with Python 3.10 and 3.13 on every push. The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library.
 
 ```
 lmconfig/
@@ -231,6 +279,8 @@ lmconfig/
   discovery.py    LM Studio finder
   db.py           SQLite snapshot history
   sdk_support.py  SDK detection, install, benchmarks, Draft MTP, draft models and before/after comparisons
+  suite.py        the test suite: tests, question sets and their grading rules, time estimates
+  jobs.py         background tasks with progress, time left and stop
   server.py       local web server and JSON API
   static/         the web UI (HTML, CSS, JS)
 run.bat / run.sh  launchers

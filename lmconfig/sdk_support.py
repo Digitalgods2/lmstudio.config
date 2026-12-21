@@ -27,6 +27,40 @@ CONFIG_SETTLE_S = 3  # measured: loads within ~1 s of rewriting a model's config
 MTP_MIN_SPEEDUP = 0.05  # below this, run-to-run noise could explain the difference
 
 
+class _NoJob:
+    """Stand-in when a task runs outside the job runner: progress is ignored."""
+    def progress(self, *a, **k):
+        pass
+
+    advance = progress
+
+    def check(self):
+        pass
+
+
+NOJOB = _NoJob()
+
+# Steps each task reports, so the caller can set the job's total before it starts.
+def speed_steps():
+    return 3
+
+
+def runs_steps():
+    return len(MTP_PROMPTS)
+
+
+def compare_steps(n_sides):
+    return n_sides * (3 + runs_steps())
+
+
+def mtp_steps():
+    return 2 * (2 + runs_steps())
+
+
+def draft_steps(n_drafts):
+    return (1 + n_drafts) * (2 + runs_steps())
+
+
 def status():
     if importlib.util.find_spec("lmstudio") is None:
         return {"installed": False, "requirement": SDK_REQUIREMENT, "python": sys.executable}
@@ -62,7 +96,7 @@ def _load_config(variant):
     return out
 
 
-def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None):
+def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job=NOJOB):
     """Load one model with the proposed settings, time a fixed prompt, unload it.
 
     sdk_id: load this variant by its file/folder name instead of the model key.
@@ -76,9 +110,12 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None):
     load_key = sdk_id or model_key
     t0 = time.time()
     with lms.Client(host) as client:
+        job.advance("Loading %s with the proposed settings (context %s)" % (
+            sdk_id or model_key, format(config["contextLength"], ",") if config.get("contextLength") else "LM Studio default"))
         model = client.llm.load_new_instance(load_key, BENCH_ID, ttl=600, config=config)
         load_s = time.time() - t0
         try:
+            job.advance("Running a ~3,000-token test prompt")
             result = model.respond(BENCH_PROMPT, config={"maxTokens": max_tokens, "temperature": 0.7})
             st = result.stats
             info = model.get_info()
@@ -92,6 +129,7 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None):
                 "loaded_context": getattr(info, "context_length", None),
             }
         finally:
+            job.advance("Unloading the test copy")
             model.unload()
 
 
@@ -100,7 +138,7 @@ def _api_host(lmstudio_url):
     return "%s:%d" % (u.hostname, u.port or 1234)
 
 
-def _runs(lms, host, max_tokens, sdk_id=None, context=8192):
+def _runs(lms, host, max_tokens, sdk_id=None, context=8192, job=NOJOB):
     """Run the benchmark prompts on the BENCH_ID instance.
 
     sdk_id: load that variant by its file/folder name first (LM Studio's CLI can only load
@@ -111,7 +149,10 @@ def _runs(lms, host, max_tokens, sdk_id=None, context=8192):
         if sdk_id:
             client.llm.load_new_instance(sdk_id, BENCH_ID, ttl=900, config={"contextLength": context})
         model = client.llm.model(BENCH_ID)
+        n = 0
         for name, prompt in MTP_PROMPTS:
+            n += 1
+            job.advance("Running test prompt %d of %d (%s)" % (n, len(MTP_PROMPTS), name))
             # A unique first line stops LM Studio reusing a cached prompt from an earlier run.
             prompt = "Benchmark run %s.\n\n%s" % (secrets.token_hex(4), prompt)
             st = model.respond(prompt, config={"maxTokens": max_tokens, "temperature": 0.7}).stats
@@ -159,7 +200,7 @@ def speculative_verdict(off, on, name):
             "recommend": recommend, "explanation": why}
 
 
-def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=256):
+def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=256, job=NOJOB):
     """Load the model twice on the LM Studio machine (Draft MTP off, then on), time the same prompts."""
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
@@ -168,15 +209,18 @@ def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=25
     results = {}
     for label, mtp in (("off", False), ("on", True)):
         transport.call("unload", identifier=BENCH_ID)  # clear any leftover benchmark instance
+        job.advance("Loading the model with Draft MTP %s" % label)
         transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=mtp)
         try:
-            results[label] = _runs(lms, host, max_tokens)
+            results[label] = _runs(lms, host, max_tokens, job=job)
         finally:
+            job.progress("Unloading the test copy")
             transport.call("unload", identifier=BENCH_ID)
+            job.advance("Unloaded")
     return dict(mtp_verdict(results["off"], results["on"]), runs=results, model_key=load_key, context=context)
 
 
-def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max_tokens=256):
+def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max_tokens=256, job=NOJOB):
     """Time the model alone, then with each draft model, all with Draft MTP off."""
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
@@ -185,11 +229,14 @@ def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max
     runs = {}
     for draft in [None] + list(drafts):
         transport.call("unload", identifier=BENCH_ID)
+        job.advance("Loading the model %s" % ("with draft model " + draft if draft else "alone"))
         transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=False, draft=draft)
         try:
-            runs[draft or ""] = _runs(lms, host, max_tokens)
+            runs[draft or ""] = _runs(lms, host, max_tokens, job=job)
         finally:
+            job.progress("Unloading the test copy")
             transport.call("unload", identifier=BENCH_ID)
+            job.advance("Unloaded")
     return dict(draft_verdict(runs[""], {d: runs[d] for d in drafts}), model_key=load_key, context=context)
 
 
@@ -222,7 +269,7 @@ def summarize_runs(runs):
             "runs": runs}
 
 
-def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256, sdk_id=None):
+def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256, sdk_id=None, job=NOJOB):
     """Benchmark the same model under each config text in `sides` ({label: text or None}).
 
     Each config is written to LM Studio's per-model file in turn and the model is loaded
@@ -236,12 +283,16 @@ def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192,
     out = {}
     for label, text in sides.items():
         transport.call("unload", identifier=BENCH_ID)
+        job.advance("Writing the '%s' settings and waiting %d s for LM Studio to pick them up" % (label, CONFIG_SETTLE_S))
         transport.call("write", files={rel: text})
         time.sleep(CONFIG_SETTLE_S)  # LM Studio can load the previous file if it loads right after a write
+        job.advance("Loading the model with the '%s' settings" % label)
         if not sdk_id:
             transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context)
         try:
-            out[label] = summarize_runs(_runs(lms, host, max_tokens, sdk_id, context))
+            out[label] = summarize_runs(_runs(lms, host, max_tokens, sdk_id, context, job=job))
         finally:
+            job.progress("Unloading the test copy")
             transport.call("unload", identifier=BENCH_ID)
+            job.advance("Unloaded the '%s' test" % label)
     return out
