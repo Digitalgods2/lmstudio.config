@@ -31,6 +31,10 @@ async function loadReports() {
 }
 
 // ---------------------------------------------------------------- data
+function validRecall(x) {
+  return !!x && !x.skipped && !x.error && Number.isInteger(x.of) && x.of > 0 &&
+    Number.isInteger(x.found) && x.found >= 0 && x.found <= x.of;
+}
 // One row per model variant: the newest successful result of each test, or why it was skipped.
 function buildFacts(d) {
   const ok = {}, last = {};
@@ -54,9 +58,11 @@ function buildFacts(d) {
     for (const t of ["prefill", "prefill_long"]) for (const [k, v] of Object.entries((res(t) || {}).sizes || {})) f.prefill[k] = v;
     f.recall = {};
     for (const t of ["recall", "recall_long"]) for (const [k, v] of Object.entries((res(t) || {}).sizes || {})) f.recall[k] = v;
-    const proven = RECALL_COLS.filter((s) => f.recall[s] && f.recall[s].found === f.recall[s].of);
+    f.latest = L;
+    f.benchmarks = B;
+    const tried = RECALL_COLS.filter((s) => validRecall(f.recall[s]));
+    const proven = tried.filter((s) => f.recall[s].found === f.recall[s].of);
     f.recallBest = proven.length ? Math.max(...proven) : null;
-    const tried = RECALL_COLS.filter((s) => f.recall[s]);
     f.recallScore = tried.length ? tried.reduce((a, s) => a + (f.recall[s].of ? f.recall[s].found / f.recall[s].of : 0), 0) / tried.length : null;
     const mem = res("memory");
     f.memMeasured = mem ? mem.measured_bytes : null; f.memEstimate = mem ? mem.estimate_bytes : null; f.memContext = mem ? mem.context : null;
@@ -348,7 +354,7 @@ function report(o) {
 }
 
 // ---------------------------------------------------------------- the reports
-function renderReports() {
+function renderAdvancedReports() {
   const box = $("#reports");
   const d = reportData;
   let all = buildFacts(d);
@@ -398,10 +404,10 @@ function renderReports() {
       chart: () => heatTable(have((f) => Object.keys(f.recall).length || null), RECALL_COLS.map((s) => ({ label: kTok(s), s })), (f, c) => {
         const x = f.recall[c.s];
         if (!x) return null;
-        if (x.skipped) return { value: null, text: "n/a", why: x.skipped };
+        if (!validRecall(x)) return { value: null, text: "n/a", why: x.skipped || x.error || "No confirmed result" };
         return { value: x.found / x.of, text: `${x.found}/${x.of}` + (x.found === x.of ? " ✓" : ""), tip: `${x.seconds}s · answer: ${x.answer || "(none)"}${x.note ? " · " + x.note : ""}` };
       }),
-      cols: [{ label: "Model", get: (f) => f.name }, ...RECALL_COLS.map((s) => ({ label: kTok(s), get: (f) => f.recall[s] ? (f.recall[s].skipped ? "n/a" : `${f.recall[s].found}/${f.recall[s].of}`) : "–" }))],
+      cols: [{ label: "Model", get: (f) => f.name }, ...RECALL_COLS.map((s) => ({ label: kTok(s), get: (f) => f.recall[s] ? (!validRecall(f.recall[s]) ? "n/a" : `${f.recall[s].found}/${f.recall[s].of}`) : "–" }))],
       foot: "n/a: the model's maximum context is shorter, or LM Studio wouldn't load it that large with the memory free at the time (hover for the reason)." }),
     memoryReport(all),
     report({ id: "mem-check", title: "Measured vs estimated memory", question: "Does the app's memory estimate match reality? Measured change in the computer's used memory with the model loaded at a 16K test context, next to the app's estimate.",

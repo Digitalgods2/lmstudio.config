@@ -23,6 +23,7 @@ DATA_DIR = APP_DIR.parent / "data"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/reports.js": ("reports.js", "text/javascript; charset=utf-8"),
+            "/simple.js": ("simple.js", "text/javascript; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8")}
 MAX_BODY = 1024 * 1024
 

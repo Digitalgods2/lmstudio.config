@@ -48,7 +48,13 @@
   </section>
 
   <section id="tab-reports" class="hidden">
-    <h2>Reports</h2>
+    <div class="report-heading">
+      <h2>Reports</h2>
+      <div role="group" aria-label="Report mode">
+        <button id="simple-mode">Simple reports</button>
+        <button id="advanced-mode">Advanced reports</button>
+      </div>
+    </div>
     <div id="reports"><p class="muted">Loading…</p></div>
   </section>
 
@@ -104,5 +110,6 @@
 <dialog id="viewer"><pre id="viewer-text"></pre><form method="dialog"><button title="Close this window.">Close</button></form></dialog>
 <script src="/app.js"></script>
 <script src="/reports.js"></script>
+<script src="/simple.js"></script>
 </body>
 </html>

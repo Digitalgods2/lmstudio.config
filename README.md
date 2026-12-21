@@ -200,7 +200,13 @@ Quality answers are graded by fixed rules in `lmconfig/suite.py`, with the model
 
 ### Reports
 
-**Reports** starts with four headline figures (best for agents, fastest, longest proven context, most accurate) and an overview table you can sort by any column, then one chart per question:
+**Simple reports** opens first. The app remembers whether you prefer Simple or Advanced. Choose a task to compare your models, narrow the list under **Choose models**, then select a name for its report card. **Print / Save PDF** opens the print dialog for the summary, current comparison and model card. Select a PDF destination to save a copy.
+
+Simple reports use the latest attempt at each required test. A failed, skipped or missing measurement stays out of the ranking. Quick benchmarks appear separately because the prompt differs. The document comparison starts at the longest length with at least two valid results when available. You can change the length. **Choose missing tests** opens Testing for review and never starts a run by itself.
+
+For speed, wait time and memory, differences under 5% count as close. For question tests, results within five percentage points count as close. The balanced comparison favors faster writing among those near the best average across all five question categories. Dates over 30 days old are flagged for review. Small test sets give limited evidence.
+
+**Advanced reports** retains the four headline figures, sortable overview, detailed charts, adjustable scoring and CSV exports. It uses the latest successful measurements, which can include earlier attempts. The charts cover the following questions.
 
 - **Fastest models**: generation speed, with the slowest and fastest run.
 - **Prompt reading speed** and **Time to first word** at 1K, 8K and 32K tokens.
