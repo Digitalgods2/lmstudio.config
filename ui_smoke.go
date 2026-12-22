@@ -42,13 +42,34 @@ func init() {
 }
 func uiCheck(ctx context.Context) {
 	done := make(chan string, 1)
+	step := "page start"
+	runtime.EventsOn(ctx, "ui-step", func(v ...interface{}) { step = str(v[0]) })
 	runtime.EventsOnce(ctx, "ui-result", func(v ...interface{}) { done <- str(v[0]) })
 	runtime.WindowExecJS(ctx, `(async()=>{
  try{
+ const step = (s) => window.runtime.EventsEmit('ui-step', s);
+ step('script');
  await loadSettings();
+ step('settings');
  await rescan();
+ step('scan');
+ document.querySelector('#models input[type=checkbox]').checked = true;
+ updateApply();
+ document.querySelector('#apply').click();
+ step('apply asked');
+ document.querySelector('dialog.ask .primary').click();
+ let kind = '';
+ for (let i = 0; i < 15 && kind !== 'apply'; i++) {
+   await new Promise(r => setTimeout(r, 300));
+   kind = (await api('/api/history')).snapshots[0].kind;
+ }
+ if (kind !== 'apply') throw new Error('Apply did not run after OK: ' + document.querySelector('#status').textContent);
+ step('applied');
+ for (let i = 0; i < 15 && document.querySelector('#scan').disabled; i++) await new Promise(r => setTimeout(r, 300));
  await loadHistory();
+ step('apply done');
  await loadTesting();
+ step('testing');
  await loadReports();
  for(const selector of ['#models .variant','#testing .card','#reports .card','#history .card','html[data-theme="midnight"]']){
  if(!document.querySelector(selector))throw new Error(selector+' missing '+document.body.textContent.slice(-800));
@@ -86,7 +107,7 @@ func uiCheck(ctx context.Context) {
 		select {
 		case message = <-done:
 		case <-time.After(60 * time.Second):
-			message = "timeout"
+			message = "timeout after " + step
 		}
 		exe, _ := os.Executable()
 		os.WriteFile(filepath.Join(filepath.Dir(exe), "ui-check.txt"), []byte(message), 0600)

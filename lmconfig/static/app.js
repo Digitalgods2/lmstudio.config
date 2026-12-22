@@ -71,6 +71,16 @@ async function busy(btn, label, fn) {
 const gib = (n) => n == null ? "?" : (n / GIB).toFixed(1) + " GiB";
 const tok = (n) => n == null ? "default" : n >= 1024 ? (n / 1024).toLocaleString() + "K" : String(n);
 const show = (v) => v === undefined || v === null ? "(not set)" : typeof v === "object" ? JSON.stringify(v) : String(v);
+// The app's own yes/no box: confirm() doesn't work in the Mac desktop window.
+function ask(message) {
+  return new Promise((done) => {
+    const answer = (yes) => { box.remove(); done(yes); };
+    const box = h("dialog", { class: "ask", oncancel: () => answer(false) }, h("p", {}, message),
+      h("div", { class: "bar" }, h("button", { class: "primary", onclick: () => answer(true) }, "OK"), h("button", { onclick: () => answer(false) }, "Cancel")));
+    document.body.append(box);
+    box.showModal();
+  });
+}
 function viewText(title, text) { $("#viewer-text").textContent = title + "\n\n" + (text ?? "(file did not exist)"); $("#viewer").showModal(); }
 
 // ---------------------------------------------------------------- tabs
@@ -166,7 +176,7 @@ function jobCard(j) {
 }
 
 async function stopJob(btn, j) {
-  if (!confirm(`Stop "${j.title}"?\n\nThe test copy of the model is unloaded and any settings file it swapped is put back. Results finished so far are kept.`)) return;
+  if (!await ask(`Stop "${j.title}"?\n\nThe test copy of the model is unloaded and any settings file it swapped is put back. Results finished so far are kept.`)) return;
   btn.disabled = true;
   try { await api("/api/job/cancel", { id: j.id }); } catch (e) { status(e.message, "bad-text"); }
   pollJobs();
@@ -392,7 +402,7 @@ async function runDraftBenchmark(btn, v) {
   if (!s.installed && !(await installSdk(btn))) return;
   const n = v.draft_candidates.length;
   const extra = Math.max(...v.draft_candidates.map((c) => c.weights_bytes));
-  if (!confirm(`Benchmark draft models for ${v.concrete}?\n\nThe model is loaded ${n + 1} times at 8K context (alone, then with ${n === 1 ? "the draft model" : "each of " + n + " draft models"}), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes + extra)} of free memory. No settings are changed.\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
+  if (!await ask(`Benchmark draft models for ${v.concrete}?\n\nThe model is loaded ${n + 1} times at 8K context (alone, then with ${n === 1 ? "the draft model" : "each of " + n + " draft models"}), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes + extra)} of free memory. No settings are changed.\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
   await busy(btn, "Benchmarking draft models…", async () => {
     status("Benchmarking draft models for " + v.concrete + "…");
     const r = await runJob("/api/benchmark/draft", { rel: v.rel });
@@ -404,7 +414,7 @@ async function runDraftBenchmark(btn, v) {
 async function runMtpBenchmark(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two. Progress shows in the panel at the bottom right.` + (v.selected_variant ? "" : "\n\nThis variant isn't selected in LM Studio, so MTP is switched in its settings file for the test. The file is backed up first and put back afterwards."))) return;
+  if (!await ask(`Benchmark Draft MTP for ${v.concrete}?\n\nThe model is loaded twice at 8K context (MTP off, then on), runs two test prompts each time, and is unloaded. It needs about ${gib(v.weights_bytes)} of free memory and takes a minute or two. Progress shows in the panel at the bottom right.` + (v.selected_variant ? "" : "\n\nThis variant isn't selected in LM Studio, so MTP is switched in its settings file for the test. The file is backed up first and put back afterwards."))) return;
   await busy(btn, "Benchmarking MTP…", async () => {
     status("Benchmarking Draft MTP for " + v.concrete + "…");
     const r = await runJob("/api/benchmark/mtp", { rel: v.rel });
@@ -540,7 +550,7 @@ function compareBlock(v) {
 async function runCompare(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Compare ${v.concrete} before and after?\n\nThe model is loaded twice at an 8K test context (once with each settings file), runs two test prompts each time, and is unloaded. Its live settings file is backed up and put back afterwards. Don't load this model in LM Studio until it finishes (about a minute).\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
+  if (!await ask(`Compare ${v.concrete} before and after?\n\nThe model is loaded twice at an 8K test context (once with each settings file), runs two test prompts each time, and is unloaded. Its live settings file is backed up and put back afterwards. Don't load this model in LM Studio until it finishes (about a minute).\n\nIt runs in the background: the progress panel at the bottom right shows each step and the time left.`)) return;
   await busy(btn, "Comparing…", async () => {
     status("Benchmarking " + v.concrete + " before and after…");
     const r = await runJob("/api/compare", { rel: v.rel });
@@ -550,7 +560,7 @@ async function runCompare(btn, v) {
 }
 
 async function applyOne(btn, v) {
-  if (!confirm(`Back up and then write the proposed settings for ${v.concrete}?`)) return;
+  if (!await ask(`Back up and then write the proposed settings for ${v.concrete}?`)) return;
   await busy(btn, "Applying…", async () => {
     const r = await api("/api/apply", { rels: [v.rel] });
     if (r.verify_failed?.length) throw new Error("Verification failed. Check History for snapshot #" + r.snapshot_id);
@@ -563,7 +573,7 @@ function updateApply() { $("#apply").disabled = !document.querySelector("#models
 
 $("#apply").addEventListener("click", (e) => busy(e.target, "Applying…", async () => {
   const rels = [...document.querySelectorAll("#models input[type=checkbox]:checked")].map((c) => c.dataset.rel);
-  if (!confirm(`Back up and then write optimized settings for ${rels.length} model file(s)?`)) return;
+  if (!await ask(`Back up and then write optimized settings for ${rels.length} model file(s)?`)) return;
   const r = await api("/api/apply", { rels });
   if (r.verify_failed && r.verify_failed.length) status("Written, but verification failed for: " + r.verify_failed.join(", "), "bad-text");
   else status(r.message || `Applied to ${r.written.length} file(s). Backup is snapshot #${r.snapshot_id}. LM Studio uses the new settings the next time each model loads.`, "good-text");
@@ -586,7 +596,7 @@ async function refreshSdk() {
   return s;
 }
 async function installSdk(btn) {
-  if (!confirm("Install the LM Studio Python SDK (pip package 'lmstudio') into this app's Python environment?")) return false;
+  if (!await ask("Install the LM Studio Python SDK (pip package 'lmstudio') into this app's Python environment?")) return false;
   return busy(btn, "Installing…", async () => {
     const r = await api("/api/sdk/install", { confirm: true });
     if (!r.ok) throw new Error("Install failed: " + r.log);
@@ -598,7 +608,7 @@ async function installSdk(btn) {
 async function runBenchmark(btn, v) {
   const s = await api("/api/sdk");
   if (!s.installed && !(await installSdk(btn))) return;
-  if (!confirm(`Load ${v.concrete} with the proposed settings, run a ~3,000-token test prompt, then unload it?\n\nThis uses up to ${gib(v.weights_bytes)} of extra memory while it runs.`)) return;
+  if (!await ask(`Load ${v.concrete} with the proposed settings, run a ~3,000-token test prompt, then unload it?\n\nThis uses up to ${gib(v.weights_bytes)} of extra memory while it runs.`)) return;
   const out = document.getElementById("bench-" + CSS.escape(v.rel));
   await busy(btn, "Benchmarking…", async () => {
     out.textContent = "running: see the progress panel at the bottom right…";
@@ -699,12 +709,12 @@ async function viewFile(sid, fid) {
   viewText(`${f.rel} (snapshot #${sid})\n--- before ---`, (f.before ?? "(did not exist)") + "\n--- after ---\n" + (f.after ?? "(deleted)"));
 }
 async function restore(btn, s, rel) {
-  if (!confirm(`Restore ${rel || "all files in snapshot #" + s.id} to how they were before snapshot #${s.id}? The current state is recorded first, so you can undo this.`)) return;
+  if (!await ask(`Restore ${rel || "all files in snapshot #" + s.id} to how they were before snapshot #${s.id}? The current state is recorded first, so you can undo this.`)) return;
   await busy(btn, "Restoring…", async () => {
     let r;
     try { r = await api("/api/restore", { snapshot_id: s.id, rel }); }
     catch (e) {
-      if (!/taken on/.test(e.message) || !confirm(e.message + "\n\nRestore anyway?")) throw e;
+      if (!/taken on/.test(e.message) || !await ask(e.message + "\n\nRestore anyway?")) throw e;
       r = await api("/api/restore", { snapshot_id: s.id, rel, force: true });
     }
     status(r.message || `Restored ${r.written.length} file(s); recorded as snapshot #${r.snapshot_id}.`, r.verify_failed?.length ? "bad-text" : "good-text");
@@ -728,6 +738,34 @@ themeSelect.addEventListener("change", async () => {
   try { await api("/api/settings", { theme: themeSelect.value }); }
   catch (e) { status("Couldn't save the theme: " + e.message, "bad-text"); }
 });
+
+// ---------------------------------------------------------------- updates (desktop app only)
+async function checkUpdates() {
+  const u = await api("/api/update");
+  $("#update-msg").textContent = u.available ? `Version ${u.version} is available.` : "This is the newest version.";
+  if (!u.available) return;
+  const text = h("span", {}, h("b", {}, `Version ${u.version} is available. `), (u.improvements || []).join(" "));
+  const go = h("button", { class: "primary", onclick: async () => {
+    if (!u.can_install) return api("/api/update/page");
+    if (!await ask(`Download version ${u.version} (${Math.round(u.size / 1e6)} MB), then close and reopen the app to install it?\n\nYour settings and history are kept.`)) return;
+    await busy(go, "Updating…", () => api("/api/update/install"));
+  } }, u.can_install ? "Update now" : "Open the download page");
+  window.runtime.EventsOff("update-progress");
+  window.runtime.EventsOn("update-progress", (p) => status(p < 100 ? `Downloading the update: ${p}%` : "Installing the update. The app will reopen."));
+  $("#update-banner").replaceChildren(text, go, h("button", { onclick: () => $("#update-banner").classList.add("hidden") }, "Later"));
+  $("#update-banner").classList.remove("hidden");
+}
+if (TOKEN === "__LMCONFIG_TOKEN__") {
+  $("#update-settings").classList.remove("hidden");
+  api("/api/update/version").then((v) => { $("#app-version").textContent = v.current; });
+  $("#check-updates").addEventListener("click", (e) => busy(e.target, "Checking…", checkUpdates));
+  const quietly = async () => {
+    try { if ((await api("/api/settings")).check_updates !== "off") await checkUpdates(); }
+    catch (e) { /* offline: try again tomorrow */ }
+  };
+  quietly();
+  setInterval(quietly, 24 * 3600 * 1000);
+}
 
 // ---------------------------------------------------------------- testing
 let testing = null;  // what /api/tests returned: tests, presets, models (with time estimates), past runs
@@ -844,7 +882,7 @@ async function runTests(btn, total) {
     "• Don't load or unload these models in LM Studio until it finishes.\n" +
     "• No settings are changed, except that the Draft MTP test on a variant loaded by file name switches MTP in its settings file and puts the file back afterwards.\n" +
     "• Keep the app open. Stop the run any time from the panel at the bottom right. Completed results are kept.";
-  if (!confirm(msg)) return;
+  if (!await ask(msg)) return;
   btn.disabled = true;
   try {
     const s = await api("/api/sdk");

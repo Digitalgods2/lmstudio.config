@@ -395,7 +395,7 @@ function renderSimpleReports(rows) {
   root.append(h("div", {class:"bar sr-intro"}, h("div", {}, h("h3", {}, "Which model should I use?"),
     simpleP(reportData.target + " · " + tested + " of " + rows.length + " versions have successful tests")),
     simpleButton("Refresh", e => busy(e.target,"Refreshing…",loadReports)),
-    simpleButton("Print / Save PDF", () => window.print())));
+    simpleButton("Print / Save PDF", () => TOKEN === "__LMCONFIG_TOKEN__" ? api("/api/print") : window.print())));
   if (!rows.length) {
     root.append(h("div", {class:"card"}, simpleP("No model files found. Check your connection and scan the library."),
       simpleButton("Go to Models", () => openTab("models"))));

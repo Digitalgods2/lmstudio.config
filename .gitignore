@@ -6,3 +6,6 @@ data/
 build/
 worker.zip
 LMStudioConfig.exe
+
+dist/
+publish.local.json

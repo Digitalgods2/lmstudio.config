@@ -69,6 +69,9 @@ func main() {
 			}
 		}},
 		OnBeforeClose: func(ctx context.Context) bool {
+			if app.leaving.Load() {
+				return false
+			}
 			if !app.mu.TryLock() {
 				return true
 			}

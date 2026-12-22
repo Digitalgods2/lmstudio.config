@@ -30,6 +30,7 @@
 </header>
 
 <main>
+  <div id="update-banner" class="banner hidden" role="status"></div>
   <section id="tab-models">
     <div class="bar">
       <button id="scan" class="primary" title="Read every model and its saved settings from LM Studio and calculate the best settings. Changes nothing.">Scan library</button>
@@ -95,6 +96,13 @@
           <select name="kv_quant_gguf" title="Whether GGUF models may store their context (KV cache) in 8 bits instead of 16 to fit a longer context. 8-bit is nearly lossless."><option value="auto" title="Use an 8-bit KV cache only when the full 16-bit context won't fit and 8-bit allows a longer one.">Auto: 8-bit when it buys a longer context</option><option value="never" title="Always keep the KV cache at 16 bits; the context is shortened instead if it doesn't fit.">Never</option></select></label>
         <label title="Same as above for MLX models. LM Studio marks MLX KV-cache quantization as experimental, so it's off by default.">MLX KV-cache quantization (experimental in LM Studio)
           <select name="kv_quant_mlx" title="Same as above for MLX models. LM Studio marks MLX KV-cache quantization as experimental, so it's off by default."><option value="never" title="Always keep the MLX KV cache at 16 bits; the context is shortened instead if it doesn't fit.">Never</option><option value="auto" title="Use an 8-bit MLX KV cache only when the full 16-bit context won't fit and 8-bit allows a longer one.">Auto: 8-bit when it buys a longer context</option></select></label>
+      </fieldset>
+      <fieldset id="update-settings" class="hidden">
+        <legend>Updates</legend>
+        <p class="muted">This is version <span id="app-version"></span>. Checking asks the lmstudio.config website for its newest version number and sends nothing about you or your models.</p>
+        <label title="Ask the website for a newer version when the app starts and once a day while it stays open. Nothing is installed until you agree.">Check for updates
+          <select name="check_updates"><option value="on">Automatically</option><option value="off">Only when I ask</option></select></label>
+        <button type="button" id="check-updates" title="Ask the website for a newer version now.">Check now</button> <span id="update-msg" class="muted"></span>
       </fieldset>
       <button type="submit" class="primary" title="Save these settings. Scan again afterwards to recalculate the proposals.">Save settings</button> <span id="settings-msg" class="muted"></span>
     </form>

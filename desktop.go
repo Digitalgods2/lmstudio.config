@@ -14,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed schema.sql
@@ -51,6 +54,8 @@ type Desktop struct {
 	plan     map[string][3]any
 	target   string
 	worker   worker
+	updating atomic.Bool
+	leaving  atomic.Bool
 }
 
 func openDesktop(dir string) (*Desktop, error) {
@@ -79,7 +84,7 @@ func openDesktop(dir string) (*Desktop, error) {
 }
 func (a *Desktop) close() { a.worker.stop(); a.db.Close() }
 func defaults() M {
-	return M{"access": "local", "lmstudio_url": "http://127.0.0.1:1234", "ssh_target": "", "ssh_identity": "", "ssh_port": "", "remote_python": "python3", "discovery_ports": "1234", "theme": "system", "memory_budget_percent": 70, "memory_budget_gb": 0, "context_cap": 0, "kv_quant_gguf": "auto", "kv_quant_mlx": "never"}
+	return M{"access": "local", "lmstudio_url": "http://127.0.0.1:1234", "ssh_target": "", "ssh_identity": "", "ssh_port": "", "remote_python": "python3", "discovery_ports": "1234", "theme": "system", "check_updates": "on", "memory_budget_percent": 70, "memory_budget_gb": 0, "context_cap": 0, "kv_quant_gguf": "auto", "kv_quant_mlx": "never"}
 }
 func (a *Desktop) save(b M) (M, error) {
 	s := defaults()
@@ -154,6 +159,13 @@ func atomicWrite(path string, data []byte) error {
 
 // Request is the sole WebView binding. File operations use the server-side scan plan.
 func (a *Desktop) Request(path, body string) (result M, err error) {
+	if strings.HasPrefix(path, "/api/update") {
+		return a.updates(path)
+	}
+	if path == "/api/print" { // window.print() does nothing in the Mac web view
+		runtime.WindowPrint(a.window)
+		return M{}, nil
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	defer func() {

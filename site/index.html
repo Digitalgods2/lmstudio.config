@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>lmstudio.config: the right settings for every model in LM Studio</title>
+<meta name="description" content="A free app for Windows and Mac that finds the longest context each of your LM Studio models can use, backs up before it changes anything, and tests which model does the job best.">
+<link rel="canonical" href="https://lmstudioconfig.digitalgods.ai/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="lmstudio.config. Fits your memory. Tested on your machine.">
+<meta property="og:description" content="Tune and test every model in your LM Studio library. Free, for Windows and Mac.">
+<meta property="og:url" content="https://lmstudioconfig.digitalgods.ai/">
+<meta property="og:image" content="https://lmstudioconfig.digitalgods.ai/card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffe9c9">
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{--ink:#1b1440;--soft:#5a5279;--paper:#fffdf9;--line:#1b144022;
+ --pink:#ff6fb8;--violet:#8b5cf6;--blue:#3b82f6;--sky:#56bdf9;--mint:#34d6a0;--sun:#ffd23f;--orange:#ff8a4c;--ease:cubic-bezier(.2,.8,.2,1);
+ --font:"Avenir Next","Segoe UI Variable Display","Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--paper);color:var(--ink);font:18px/1.55 var(--font);overflow-x:hidden}
+h1,h2,h3,p,ul{margin:0;padding:0}
+h1,h2,h3{font-weight:800;letter-spacing:-.035em;line-height:1.04;text-wrap:balance}
+h1{font-size:clamp(44px,7.2vw,94px)}
+h2{font-size:clamp(36px,5.2vw,66px)}
+h3{font-size:27px;line-height:1.12}
+p{text-wrap:pretty}
+a{color:inherit}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--violet);outline-offset:4px;border-radius:10px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px;position:relative}
+.lead{font-size:clamp(19px,2vw,23px);max-width:34em;margin-top:24px;color:#3b3263}
+.button{display:inline-block;background:var(--ink);color:#fff;font-weight:700;font-size:19px;text-decoration:none;padding:16px 28px;border-radius:99px;transition:transform .2s var(--ease),box-shadow .2s;box-shadow:0 10px 26px #1b144038}
+.button:hover{transform:translateY(-3px);box-shadow:0 16px 34px #1b14404a}.button:active{transform:none}
+.rainbow{background:linear-gradient(90deg,var(--pink),var(--violet) 28%,var(--blue) 52%,#12a87b 76%,var(--orange),var(--pink));background-size:220% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:flow 14s linear infinite}
+@keyframes flow{to{background-position:-220% 0}}
+
+/* ---------- hero ---------- */
+.hero{background:linear-gradient(125deg,#fff3cf,#ffdfe3 45%,#e6dcff 78%,#d5f0ff);padding-bottom:120px;position:relative;overflow:hidden}
+.ball{position:absolute;border-radius:50%;background:var(--c);width:var(--s);height:var(--s);left:var(--x);top:var(--y);animation:float var(--t) ease-in-out var(--d,0s) infinite alternate}
+@keyframes float{from{transform:translate(0,0)}to{transform:translate(var(--dx),var(--dy))}}
+header .wrap{display:flex;align-items:center;justify-content:space-between;padding-top:22px;padding-bottom:22px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;font-size:22px;letter-spacing:-.03em;text-decoration:none}
+.brand img{display:block;border-radius:11px}
+header nav{display:flex;align-items:center;gap:26px;font-weight:600;font-size:16px}
+header nav a{text-decoration:none}header nav a:hover{text-decoration:underline}
+#motion{border:0;background:#fff9;border-radius:99px;padding:8px 16px;font-weight:600}
+.hero h1{margin-top:clamp(36px,6vw,76px);max-width:11.5em}
+.get{display:flex;flex-wrap:wrap;gap:14px;margin-top:32px}
+.button.light{background:#fff;color:var(--ink)}
+
+/* ---------- the fitter ---------- */
+.fit{margin-top:64px;background:#fff;border-radius:34px;padding:clamp(22px,3.4vw,42px);box-shadow:0 40px 90px #6b4bb52e}
+.fit-top{display:grid;grid-template-columns:1fr 1.15fr;gap:24px 50px;align-items:end}
+.fit label{font-weight:700;display:flex;justify-content:space-between;align-items:baseline;gap:16px}
+.fit output{font-size:clamp(34px,4.4vw,54px);font-weight:800;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:18px;border-radius:99px;margin:14px 0 4px;background:linear-gradient(90deg,var(--pink),var(--violet),var(--sky),var(--mint),var(--sun),var(--orange));cursor:grab}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:40px;height:40px;border-radius:50%;background:#fff;border:11px solid var(--ink);box-shadow:0 6px 16px #1b144055}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:11px solid var(--ink);box-shadow:0 6px 16px #1b144055}
+.rows{list-style:none;display:grid;gap:20px;margin-top:34px}
+.rows li{display:grid;grid-template-columns:11.5em 1fr 9.5em;gap:20px;align-items:center}
+.rows b{font-size:18px;line-height:1.2}
+.track{height:34px;border-radius:12px;background:#f0ecfb;display:flex;overflow:hidden}
+.track i{display:block;height:100%;width:0;transition:width .55s var(--ease)}
+.w{background:var(--blue)}.k{background:var(--orange)}.o{background:var(--mint)}
+.ctx{font-weight:800;font-size:26px;letter-spacing:-.03em;font-variant-numeric:tabular-nums;line-height:1.05}
+.ctx small{display:block;font-size:14px;font-weight:600;letter-spacing:0;color:var(--soft);margin-top:3px}
+.no .ctx{color:#b4235a}.no .track{opacity:.45}
+.key{display:flex;flex-wrap:wrap;gap:6px 24px;margin-top:28px;font-size:15px;color:var(--soft)}
+.key i{display:inline-block;width:13px;height:13px;border-radius:4px;margin-right:8px;vertical-align:-1px}
+
+/* ---------- what it does ---------- */
+.does{padding:130px 0 110px}
+.bento{display:grid;grid-template-columns:repeat(6,1fr);gap:20px;margin-top:54px}
+.tile{grid-column:span 2;border-radius:32px;background:var(--c);padding:28px;display:flex;flex-direction:column;gap:24px;min-height:420px;overflow:hidden}
+.tile.wide{grid-column:span 4}
+.tile p{margin-top:9px;max-width:33em}
+.art{flex:1;min-height:200px;border-radius:22px;background:#ffffff73;display:grid;place-items:center;overflow:hidden;position:relative}
+
+.files{position:relative;width:210px;height:150px}
+.sheet{position:absolute;left:55px;top:16px;width:100px;height:122px;border-radius:14px;background:#fff;padding:18px 14px;display:grid;gap:9px;align-content:start;box-shadow:0 10px 24px #1b144026}
+.sheet i{height:9px;border-radius:9px;background:#d9d0f5}
+.sheet i:nth-child(2){width:70%}.sheet i:nth-child(4){width:55%}
+.copy{animation:copy 6s var(--ease) infinite}
+@keyframes copy{0%,8%{transform:none}24%,62%{transform:translate(-52px,8px) rotate(-9deg)}80%,100%{transform:none}}
+.live{animation:live 6s var(--ease) infinite}
+@keyframes live{0%,24%{transform:none}38%,62%{transform:translate(48px,-4px) rotate(7deg)}80%,100%{transform:none}}
+.live i{animation:tint 6s linear infinite}
+@keyframes tint{0%,34%{background:#d9d0f5}42%,64%{background:var(--mint)}76%,100%{background:#d9d0f5}}
+
+.duel{width:min(88%,560px);display:grid;gap:17px;font-weight:700;font-size:16px}
+.duel div{display:grid;grid-template-columns:9.5em 1fr 4.6em;gap:14px;align-items:center}
+.duel s{display:block;height:4px;border-radius:9px;background:#1b14401f;position:relative}
+.duel s::before,.duel s::after{content:"";position:absolute;top:50%;width:19px;height:19px;margin:-9.5px;border-radius:50%;background:#b8b0d6;left:var(--a)}
+.duel s::after{background:var(--ink);animation:shift 5s var(--ease) infinite}
+@keyframes shift{0%,14%{left:var(--a)}38%,88%{left:var(--b)}100%{left:var(--a)}}
+.duel span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+
+.ticks{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;width:min(86%,300px)}
+.ticks i{aspect-ratio:1;border-radius:14px;background:#fff;display:grid;place-items:center}
+.ticks svg{width:58%}
+.ticks path{stroke:#12a87b;stroke-width:5;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:32;stroke-dashoffset:32;animation:tick 7s ease calc(var(--i)*.2s) infinite}
+@keyframes tick{0%{stroke-dashoffset:32}7%,86%{stroke-dashoffset:0}94%,100%{stroke-dashoffset:-32}}
+
+.find{width:100%;height:100%;min-height:200px}
+.ping{transform-origin:150px 105px;animation:ping 4.2s linear var(--d) infinite;opacity:0}
+@keyframes ping{0%{transform:scale(.15);opacity:0}18%{opacity:.9}100%{transform:none;opacity:0}}
+.hit{animation:hit 4.2s ease-out infinite}
+@keyframes hit{0%,52%{fill:#fff}60%,86%{fill:var(--sun)}100%{fill:#fff}}
+
+.boost{width:min(84%,250px);display:grid;gap:14px}
+.boost div{height:44px;border-radius:14px;background:#ffffffb0;overflow:hidden;position:relative}
+.boost i{position:absolute;inset:0;transform-origin:0 50%;border-radius:14px;background:var(--b);animation:rate 4.4s var(--ease) infinite;transform:scaleX(var(--v))}
+@keyframes rate{0%{transform:scaleX(0)}40%,88%{transform:scaleX(var(--v))}100%{transform:scaleX(0)}}
+.boost span{position:relative;display:block;padding:9px 15px;font-weight:700;font-size:16px}
+
+/* ---------- the race ---------- */
+.race{background:linear-gradient(140deg,#4f3bd6,#7c3aed 55%,#d946a8);color:#fff;padding:120px 0}
+.race .lead{color:#efe8ff}
+.lanes{list-style:none;display:grid;gap:16px;margin-top:50px}
+.lanes li{display:grid;grid-template-columns:10.5em 1fr;gap:20px;align-items:center;font-weight:700}
+.lane{height:52px;border-radius:16px;background:#ffffff1f;position:relative;overflow:hidden}
+.lane i{position:absolute;inset:0 auto 0 0;width:100%;border-radius:16px;background:var(--c);transform:translateX(-100%)}
+.go .lane i{transition:transform calc(var(--s)*.2s) linear;transform:none}
+.lane span{position:absolute;right:16px;top:50%;transform:translateY(-50%);color:var(--ink);opacity:0;transition:opacity .3s calc(var(--s)*.2s);font-variant-numeric:tabular-nums}
+.go .lane span{opacity:1}
+.race .again{margin-top:30px;border:2px solid #ffffff80;background:none;border-radius:99px;padding:11px 24px;font-weight:700}
+.race .again:hover{background:#ffffff1f}
+.race .note{margin-top:18px;font-size:15px;color:#e6dcff;max-width:44em}
+
+/* ---------- reports ---------- */
+.reports{background:#e3f7ef;padding:120px 0 0;overflow:hidden}
+.reports .shot{margin-top:56px;perspective:1800px}
+.reports img{display:block;width:100%;height:auto;border-radius:22px 22px 0 0;box-shadow:0 30px 80px #0c5c4338;transform:rotateX(16deg) scale(.95);transform-origin:50% 100%;transition:transform 1.2s var(--ease)}
+.reports .in img{transform:none}
+
+/* ---------- trust ---------- */
+.trust{padding:120px 0}
+.trust .wrap{display:grid;grid-template-columns:1fr 1fr;gap:50px 80px;align-items:start}
+.trust ul{list-style:none;display:grid;gap:26px}
+.trust li{padding-left:34px;position:relative}
+.trust li::before{content:"";position:absolute;left:0;top:7px;width:16px;height:16px;border-radius:50%;background:var(--c)}
+.trust b{display:block;font-size:20px}
+
+/* ---------- download ---------- */
+#download{background:var(--sun);padding:120px 0;position:relative;overflow:hidden}
+#download .lead{color:var(--ink)}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:46px}
+.card{background:#fff;border-radius:32px;padding:36px}
+.card h3{font-size:42px}
+.card>p{margin:12px 0 26px}
+.card .soft{color:var(--soft);margin-left:14px;white-space:nowrap}
+.card .small{margin:28px 0 0;font-size:15.5px;color:var(--soft)}
+.card .small b{color:var(--ink)}
+.soon{display:inline-block;border:2px dashed #1b144055;border-radius:99px;padding:14px 26px;font-weight:700}
+.after{margin-top:30px;font-weight:600;max-width:46em}
+footer{padding:34px 0;font-size:15px;color:var(--soft)}
+footer .wrap{display:flex;flex-wrap:wrap;gap:8px 28px;justify-content:space-between}
+
+/* Scroll reveals exist only when the script runs, so nothing stays hidden without it. */
+.js .rise{opacity:0;transform:translateY(40px);transition:opacity .7s,transform .8s var(--ease)}
+.js .rise.in{opacity:1;transform:none}
+.js section:not(.seen) *{animation-play-state:paused!important}
+.still *,.still ::before,.still ::after{animation:none!important;transition:none!important}
+.still .rise{opacity:1;transform:none}.still .reports img{transform:none}
+.still .ticks path{stroke-dashoffset:0}.still .duel s::after{left:var(--b)}
+.still .copy{transform:translate(-52px,8px) rotate(-9deg)}.still .live{transform:translate(48px,-4px) rotate(7deg)}.still .live i{background:var(--mint)}
+.still .ping{opacity:.5}
+
+@media(max-width:1000px){.tile,.tile.wide{grid-column:span 3}.tile.wide{grid-column:span 6}.tile:last-child{grid-column:span 6}}
+@media(max-width:760px){
+ .wrap{padding:0 20px}.hero{padding-bottom:70px}
+ .fit-top,.trust .wrap,.cards{grid-template-columns:1fr}
+ .fit{border-radius:26px;margin-top:46px}
+ .rows li{grid-template-columns:1fr auto;gap:8px 14px}.rows .track{grid-column:1/-1;grid-row:2}.ctx{text-align:right;font-size:22px}
+ .tile,.tile.wide,.tile:last-child{grid-column:span 6;min-height:0}
+ .does,.trust,.race,#download{padding:84px 0}.reports{padding-top:84px}
+ .duel div{grid-template-columns:7em 1fr 3.8em;gap:10px;font-size:14px}
+ .lanes li{grid-template-columns:1fr;gap:6px}
+ .card{padding:26px}.card .soft{display:block;margin:16px 0 0}
+ header nav a{display:none}
+ .hero .ball{opacity:.45}.hero .ball:nth-of-type(2),#download .ball{display:none}
+ .boost span{font-size:14.5px;padding-top:11px;white-space:nowrap}
+}
+</style>
+<script>document.documentElement.className=matchMedia("(prefers-reduced-motion:reduce)").matches?"js still":"js"</script>
+</head>
+<body>
+<main>
+<section class="hero">
+  <span class="ball" style="--c:#ff8fc9;--s:120px;--x:91%;--y:9%;--dx:-26px;--dy:34px;--t:7s"></span>
+  <span class="ball" style="--c:#5fe0b7;--s:230px;--x:84%;--y:27%;--dx:-44px;--dy:-30px;--t:11s"></span>
+  <span class="ball" style="--c:#ffd23f;--s:78px;--x:72%;--y:15%;--dx:30px;--dy:44px;--t:6s"></span>
+  <span class="ball" style="--c:#7cc9ff;--s:150px;--x:-5%;--y:52%;--dx:36px;--dy:-40px;--t:9s"></span>
+  <span class="ball" style="--c:#ffa36c;--s:90px;--x:95%;--y:78%;--dx:-30px;--dy:-26px;--t:8s"></span>
+  <header><div class="wrap">
+    <a class="brand" href="/"><img src="/icon.png" alt="" width="44" height="44">lmstudio.config</a>
+    <nav><a href="#reports">Reports</a><button id="motion" type="button">Pause motion</button><a href="#download">Download</a></nav>
+  </div></header>
+  <div class="wrap">
+    <h1>The right settings for <span class="rainbow">every model</span> you run</h1>
+    <p class="lead">lmstudio.config reads your LM Studio library, works out the longest context each model can use in your memory, and tests which one does your work best. Free, for Windows and Mac.</p>
+    <div class="get"><a class="button" href="#download">Download it free</a><a class="button light" href="#fit">Try your memory size</a></div>
+
+    <div class="fit" id="fit">
+      <div class="fit-top">
+        <div><h3>How much context fits?</h3><p>Slide to your computer’s memory. This uses the same sums as the app, with 70% of memory set as the limit.</p></div>
+        <div><label for="ram"><span>Memory</span><output id="gb" for="ram">64 GB</output></label><input id="ram" type="range" min="0" max="7" step="1" value="4" aria-valuetext="64 GB"></div>
+      </div>
+      <ul class="rows" id="rows" aria-live="polite"></ul>
+      <div class="key"><span><i class="w"></i>The model</span><span><i class="k"></i>Its context, when full</span><span><i class="o"></i>Working space</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="does"><div class="wrap">
+  <h2 class="rise">Change it, check it,<br>or put it back</h2>
+  <div class="bento">
+    <article class="tile rise" style="--c:#ffc2de">
+      <div class="art" aria-hidden="true"><div class="files"><div class="sheet copy"><i></i><i></i><i></i><i></i></div><div class="sheet live"><i></i><i></i><i></i><i></i></div></div></div>
+      <div><h3>A backup before every change</h3><p>Every apply saves the old settings first. Undo one file or all of them from History.</p></div>
+    </article>
+    <article class="tile wide rise" style="--c:#c9bdff">
+      <div class="art" aria-hidden="true"><div class="duel">
+        <div><span>Writing speed</span><s style="--a:62%;--b:64%"></s><span>same</span></div>
+        <div><span>Memory used</span><s style="--a:86%;--b:58%"></s><span>−19%</span></div>
+        <div><span>Reading speed</span><s style="--a:78%;--b:66%"></s><span>−14%</span></div></div></div>
+      <div><h3>Before and after, measured</h3><p>Run your old settings against the new ones and see both, including what got worse. This is one real result. Keep the new ones or go back.</p></div>
+    </article>
+    <article class="tile wide rise" style="--c:#aee3ff">
+      <div class="art" aria-hidden="true"><svg class="find" viewBox="0 0 520 210" preserveAspectRatio="xMidYMid slice">
+        <g fill="none" stroke="#3b82f6" stroke-width="5"><circle class="ping" style="--d:0s" cx="150" cy="105" r="330"/><circle class="ping" style="--d:-1.4s" cx="150" cy="105" r="330"/><circle class="ping" style="--d:-2.8s" cx="150" cy="105" r="330"/></g>
+        <rect x="100" y="66" width="100" height="66" rx="10" fill="#1b1440"/><path d="M84 140h132l-9 14H93z" fill="#1b1440"/><circle cx="150" cy="99" r="13" fill="#34d6a0"/>
+        <g stroke="#1b1440" stroke-width="6"><rect class="hit" x="372" y="74" width="92" height="62" rx="16" fill="#fff"/></g><circle cx="444" cy="105" r="5" fill="#1b1440"/></svg></div>
+      <div><h3>Works across your network</h3><p>LM Studio can be on this computer or on another one. The app finds it, and reaches its settings over SSH with your own key.</p></div>
+    </article>
+    <article class="tile rise" style="--c:#b5f0d6">
+      <div class="art" aria-hidden="true"><div class="ticks" id="ticks"></div></div>
+      <div><h3>14 tests of real work</h3><p>Speed, memory, tool calling, JSON, reasoning, coding, and finding details in long documents.</p></div>
+    </article>
+    <article class="tile wide rise" style="--c:#ffe28a">
+      <div class="art" aria-hidden="true"><div class="boost" style="width:min(84%,460px)"><div><i style="--b:#ffb04c;--v:.87"></i><span>Without draft MTP</span></div><div><i style="--b:var(--mint);--v:1"></i><span>With it: 14% faster</span></div><div><i style="--b:#ff9dc0;--v:.56"></i><span>Draft model: 35% slower</span></div></div></div>
+      <div><h3>Speed-ups, only if they help</h3><p>Some tricks make one model faster and another slower. These bars are from one real model. The app times each option on yours.</p></div>
+    </article>
+    <article class="tile rise" style="--c:#ffc9a8">
+      <div class="art" aria-hidden="true"><svg viewBox="0 0 220 200" width="100%" height="200"><circle cx="110" cy="100" r="70" fill="none" stroke="#ffffffb0" stroke-width="20"/><circle id="ring" cx="110" cy="100" r="70" fill="none" stroke="#1b1440" stroke-width="20" stroke-linecap="round" pathLength="100" stroke-dasharray="78 100" transform="rotate(-90 110 100)"><animate attributeName="stroke-dasharray" values="2 100;78 100;78 100;2 100" keyTimes="0;.6;.9;1" dur="8s" repeatCount="indefinite"/></circle><rect x="92" y="82" width="36" height="36" rx="9" fill="#1b1440"/></svg></div>
+      <div><h3>Runs in the background</h3><p>Long tests show their progress and time left. Stop whenever you like and keep what’s finished.</p></div>
+    </article>
+  </div>
+</div></section>
+
+<section class="race" id="race"><div class="wrap">
+  <h2 class="rise">Same computer.<br>Very different waits.</h2>
+  <p class="lead">Five models writing a reply of about 375 words, timed by the app on a computer with 64 GB of memory. Here they run at five times real speed.</p>
+  <ul class="lanes" id="lanes"></ul>
+  <button class="again" type="button" id="rerun">Run it again</button>
+  <p class="note">Writing time only, without loading the model or reading the question. Your computer will give its own numbers, which is the point of testing.</p>
+</div></section>
+
+<section class="reports" id="reports"><div class="wrap">
+  <h2 class="rise">“Which model should I use?” now has an answer</h2>
+  <p class="lead">Simple reports pick a model for writing, coding, long documents or automation, and say so when it’s too close to call. Advanced reports have 17 charts, each with a table and a CSV file.</p>
+  <div class="shot rise"><img src="/reports.webp" alt="The Simple reports page, with cards for writing, coding, long documents and automation" width="1500" height="857" loading="lazy"></div>
+</div></section>
+
+<section class="trust"><div class="wrap">
+  <h2 class="rise">It stays between you and LM Studio</h2>
+  <ul class="rise">
+    <li style="--c:var(--mint)"><b>No account and no key</b>Download it, open it, use it.</li>
+    <li style="--c:var(--pink)"><b>Your models and results stay with you</b>Settings, history and test results are kept on your computer.</li>
+    <li style="--c:var(--blue)"><b>One question for this website</b>When it opens, and once a day after that, the app asks if there’s a newer version. You can turn that off in Settings.</li>
+    <li style="--c:var(--orange)"><b>It asks before it writes</b>It only changes LM Studio’s settings files for each model, and only after you say yes.</li>
+  </ul>
+</div></section>
+
+<section id="download">
+  <span class="ball" style="--c:#fff;--s:150px;--x:86%;--y:8%;--dx:-30px;--dy:40px;--t:8s"></span>
+  <span class="ball" style="--c:var(--pink);--s:70px;--x:78%;--y:26%;--dx:26px;--dy:-24px;--t:6s"></span>
+  <div class="wrap">
+  <h2>Get lmstudio.config</h2>
+  <p class="lead">Free and open source under the MIT License. You need LM Studio 0.4 or newer, on this computer or another one.</p>
+  <div class="cards">
+    <div class="card"><h3>Windows</h3><p>Windows 10 or 11, 64-bit.</p>
+      <!--windows--><span class="soon">Coming soon</span><!--/windows-->
+      <p class="small">Windows may say it doesn’t recognize the app, because the installer isn’t code-signed yet. Choose <b>More info</b>, then <b>Run anyway</b>.</p></div>
+    <div class="card"><h3>Mac</h3><p>A Mac with Apple silicon and macOS 12 or later.</p>
+      <!--mac--><span class="soon">Coming soon</span><!--/mac-->
+      <p class="small">Open the download and drag the app to Applications. If it asks to find devices on your network, choose <b>Allow</b> so it can reach LM Studio on another computer.</p></div>
+  </div>
+  <p class="after">Already have it? The app tells you when there’s a new version and can install it for you.</p>
+</div></section>
+</main>
+
+<footer><div class="wrap"><span>© 2026 Digital Gods</span><a href="https://github.com/Digitalgods2/lmstudio.config">GitHub</a><a href="https://digitalgods.ai">digitalgods.ai</a><span>An independent app, not made by or affiliated with LM Studio.</span></div></footer>
+
+<script>
+const $ = id => document.getElementById(id), root = document.documentElement;
+const all = (what, each) => document.querySelectorAll(what).forEach(each);
+
+/* The fitter: the app's own rules (optimizer.go) with four real models.
+   GiB of weights, KiB of context memory per token, the model's own limit, GiB of working space,
+   and whether its context can be stored in 8 bits when that makes room for more. */
+const models = [
+  ["Gemma 4 E4B", 6.4, 28, 131072, 1.5], ["GPT-OSS 20B", 11.3, 24, 131072, 1.9],
+  ["Muse Glimmer 1.5 30B", 16.2, 13, 1048576, 2.3], ["Qwen4 35B", 23.5, 22.4, 1048576, .5, true]];
+const sizes = [16, 24, 32, 48, 64, 96, 128, 192];
+const steps = [4096, 8192, 16384, 32768, 65536, 98304, 131072, 196608, 262144, 393216, 524288, 786432, 1048576];
+const step = (fit, max) => steps.filter(s => s <= fit && s <= max).pop() || 0;
+$("rows").innerHTML = models.map(([name]) => `<li><b>${name}</b><div class="track"><i class="w"></i><i class="k"></i><i class="o"></i></div><div class="ctx"></div></li>`).join("");
+function fit() {
+  const gb = sizes[$("ram").value], limit = gb * .7;
+  $("gb").textContent = gb + " GB"; $("ram").setAttribute("aria-valuetext", gb + " GB");
+  [...$("rows").children].forEach((row, n) => {
+    let [, weights, kib, max, space, eight] = models[n];
+    const room = (limit - weights - space) * 1048576;
+    let ctx = step(room / kib, max), small = false;
+    if (eight && ctx < max && step(room / (kib * 34 / 64), max) > ctx) { kib *= 34 / 64; ctx = step(room / kib, max); small = true; }
+    const [w, k, o] = row.querySelectorAll("i"), wide = x => Math.min(100, 100 * x / gb) + "%";
+    row.classList.toggle("no", !ctx);
+    w.style.width = wide(weights); k.style.width = wide(ctx * kib / 1048576); o.style.width = wide(space);
+    row.querySelector(".ctx").innerHTML = ctx ? `${ctx >= 1048576 ? "1M" : ctx / 1024 + "K"}<small>${small ? "tokens, stored in 8-bit" : ctx == max ? "tokens, its maximum" : "tokens of context"}</small>` : "Too big<small>for this memory</small>";
+  });
+}
+$("ram").oninput = fit; fit();
+
+$("ticks").innerHTML = Array.from({ length: 12 }, (_, i) => `<i><svg viewBox="0 0 32 32"><path style="--i:${i}" d="M6 17l7 7L26 9"/></svg></i>`).join("");
+
+/* The race: seconds for a 500-token reply */
+$("lanes").innerHTML = [["GPT-OSS 20B", 6.3, "#ffd23f"], ["Gemma 4 26B", 6.4, "#5fe0b7"], ["Qwen4 35B", 7.5, "#7cc9ff"], ["Qwen3.8 27B", 28.5, "#ffa36c"], ["Muse Glimmer 1.5 30B", 30.1, "#ff8fc9"]]
+  .map(([name, s, c]) => `<li><span>${name}</span><div class="lane" style="--s:${s};--c:${c}"><i></i><span>${s} s</span></div></li>`).join("");
+function race() { const r = $("race"); r.classList.remove("go"); all(".lane i", i => i.style.transition = "none"); r.offsetWidth; all(".lane i", i => i.style.transition = ""); r.classList.add("go"); }
+$("rerun").onclick = race;
+
+/* Reveals, and nothing moves while it's off screen */
+new IntersectionObserver((es, o) => es.forEach(e => { if (e.isIntersecting) { race(); o.disconnect(); } }), { threshold: .4 }).observe($("lanes"));
+const risen = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); risen.unobserve(e.target); } }), { threshold: .12 });
+all(".rise", e => risen.observe(e));
+const seen = new IntersectionObserver(es => es.forEach(e => e.target.classList.toggle("seen", e.isIntersecting)));
+all("section", e => seen.observe(e));
+function motion() {
+  const off = root.classList.contains("still");
+  $("motion").textContent = off ? "Play motion" : "Pause motion";
+  all("svg", s => off ? s.pauseAnimations() : s.unpauseAnimations());
+  if (off) document.querySelector("#ring animate")?.parentNode.ownerSVGElement.setCurrentTime(5);
+}
+$("motion").onclick = () => { root.classList.toggle("still"); motion(); };
+motion();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-//go:build !bundled || !windows
+//go:build !bundled || !(windows || darwin)
 
 package main
 

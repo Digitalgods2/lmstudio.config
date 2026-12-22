@@ -1,0 +1,12 @@
+<!doctype html><!-- The app icon. Render at 1024x1024 with a transparent background. -->
+<style>
+*{margin:0;box-sizing:border-box}
+body{width:1024px;height:1024px;display:grid;place-items:center}
+.tile{width:var(--s,824px);height:var(--s,824px);border-radius:22.5%;background:linear-gradient(160deg,#2b2466,#141233 70%);display:grid;place-items:center;position:relative}
+.dial{width:76%;height:76%;border-radius:50%;background:conic-gradient(from 225deg,#ff5fc4,#a97bff 17%,#3fb6ff 34%,#2fe0a4 52%,#ffd83d 68%,#ff8a4c 75%,#0000 75%);-webkit-mask:radial-gradient(#0000 58%,#000 58.6%)}
+.dial{-webkit-mask:radial-gradient(closest-side,#0000 69%,#000 70%)}
+.knob{position:absolute;width:40%;height:40%;border-radius:50%;background:#fff}
+.hand{position:absolute;left:50%;top:50%;width:8.5%;height:36%;margin-left:-4.25%;transform-origin:50% 0;transform:rotate(222deg) translateY(-4%);background:#fff;border-radius:99px}
+.dot{position:absolute;width:15%;height:15%;border-radius:50%;background:#2b2466}
+</style><div class="tile"><div class="dial"></div><div class="hand"></div><div class="knob"></div><div class="dot"></div></div>
+<script>if(location.hash=="#full")document.querySelector(".tile").style.setProperty("--s","1000px")</script>

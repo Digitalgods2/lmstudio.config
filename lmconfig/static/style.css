@@ -51,6 +51,9 @@ label { display:block; margin:8px 0; }
 input:not([type=radio]):not([type=checkbox]), select { display:block; width:min(480px,100%); margin-top:4px; padding:8px 10px; border:1.5px solid var(--line); border-radius:8px; background:var(--bg); color:var(--ink); font:inherit; }
 input[type=radio], input[type=checkbox] { width:17px; height:17px; accent-color:var(--accent-edge); vertical-align:-3px; }
 dialog { max-width:min(900px,95vw); border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
+dialog.ask { max-width:min(560px,92vw); padding:22px 26px; }
+dialog.ask p { margin:0 0 18px; white-space:pre-wrap; }
+dialog::backdrop { background:#0008; }
 dialog pre { max-height:70vh; overflow:auto; white-space:pre-wrap; }
 .mtp { margin-top:12px; padding:12px 14px; border:1.5px dashed var(--line); border-radius:10px; }
 .mtp p, .compare p { margin:6px 0; }

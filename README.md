@@ -2,30 +2,37 @@
 
 **Tune every model in your LM Studio library for long-context work, with a full backup of every change and one-click restore.**
 
-lmstudio.config runs as a Windows desktop application or a local web app. It finds LM Studio on this computer or another one on your network and reads your downloaded models. It estimates the longest context window that fits your memory budget and lets you save per-model defaults for chat, API requests, `lms load` and just-in-time loading.
+lmstudio.config runs as a desktop application for Windows and Mac, or as a local web app. It finds LM Studio on this computer or another one on your network and reads your downloaded models. It estimates the longest context window that fits your memory budget and lets you save per-model defaults for chat, API requests, `lms load` and just-in-time loading.
 
 Before it changes anything, it saves the previous configuration in a local SQLite database. The History page lists every backup, apply and restore, and can put back any earlier state of one file or all of them.
 
-## Windows desktop
+## Download and install
 
-Open **`build\bin\LMStudioConfig.exe`** after building, or copy the executable to another Windows x64 computer with WebView2. No separate Python installation is needed. Open **Connection** to check your LM Studio server, then choose **Scan library** on the Models tab. Review proposals before applying them. You can minimize the window during tests.
+Get the newest version from **<https://lmstudioconfig.digitalgods.ai>**. There is no account and no key, and you don't need to install Python on the computer that runs the app.
 
-The Go + Wails application embeds the frontend. Go handles discovery, hardware and model inspection, optimization, settings, SQLite history, backup and restore, SSH, reports and CSV export. The desktop UI calls Go directly without opening a local HTTP port. The executable includes a private CPython runtime, LM Studio SDK and the existing benchmark and test worker. On first use it unpacks the worker under `%LOCALAPPDATA%\LMStudioConfig`. SSH targets still need Python 3 and key-based login.
+| | Needs | Install |
+|---|---|---|
+| **Windows** | Windows 10 or 11, 64-bit | Run the installer. Windows may say it doesn't recognize the app, because the installer isn't code-signed yet: choose **More info**, then **Run anyway**. |
+| **Mac** | Apple silicon, macOS 12 or later | Open the download and drag the app to Applications. If macOS asks whether the app may find devices on your network, choose **Allow** so it can reach LM Studio on another computer. |
 
-When launched from this checkout's `build\bin`, the app uses the existing `data\settings.json` and `data\lmconfig.db`. An executable elsewhere uses an existing adjacent `data` folder containing either file, or defaults to `%APPDATA%\LMStudioConfig`. Set `LMCONFIG_DATA_DIR` to override this location. Close the web app before using the desktop app with the same data, especially during tests that swap model settings.
+You also need **LM Studio 0.4 or newer**, on this computer or [another one](#lm-studio-on-another-computer-for-example-a-mac-mini-on-your-network).
 
-### Build the Windows executable
+Then open **Connection** to find LM Studio, and choose **Scan library** on the **Models** tab. On Linux, or if you'd rather use a browser, see [the browser version](#browser-version-requirements).
 
-Use Go 1.23.5 or compatible, Wails CLI 2.11.0 and the standard 64-bit CPython 3.14 distribution. From PowerShell in the checkout run
+### Updates
 
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-worker.txt
-go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
-.\build-desktop.ps1
-```
+The desktop app asks the website for a newer version when it opens and once a day after that. The request says nothing about you or your models. When there is a new version you see a notice, and nothing is downloaded until you choose **Update now**. The app checks the download's size and SHA-256 (on a Mac, also its signature) before it installs it and reopens. Your settings and history are kept.
 
-The build script regenerates the private SDK archive, runs the tests, then builds the standalone executable. A plain `wails build` without the `bundled` tag is for development and uses the checkout's virtual environment. The original `run.bat` and `run.sh` launchers remain available for the browser version on Windows, macOS and Linux.
+To check only when you ask, change **Settings → Updates**. A copy that wasn't installed the usual way, such as one you built yourself, opens the download page instead of updating itself.
+
+### Where your data is kept
+
+Settings, history and test results stay on your computer:
+
+- **Windows:** `%APPDATA%\LMStudioConfig`
+- **Mac:** `~/Library/Application Support/LMStudioConfig`
+
+If a `data` folder with existing settings or history sits next to the program, the app uses that one. On Windows, a copy run from a checkout's `build\bin` uses the checkout's `data` folder. Set `LMCONFIG_DATA_DIR` to choose another place. Don't use the desktop app and the browser version with the same data at the same time, especially during tests that swap model settings.
 
 Free and open source under the [MIT License](LICENSE): use it however you like, but keep the "Copyright (c) 2026 Digital Gods" notice in any copy or project that includes it. See [License](#license).
 
@@ -41,7 +48,7 @@ Free and open source under the [MIT License](LICENSE): use it however you like, 
 | **Show** | For every model: the current and proposed context, a memory bar (weights, KV cache at full context, runtime overhead, against your budget) and every setting that would change, with the reason. |
 | **Back up and apply** | Click **Apply selected**. The current files are saved to the database first; then the new files are written and read back to confirm. |
 | **Restore** | **History** lists every snapshot. Undo a whole apply, restore one file, or roll back to any backup. Restores are recorded too, so they can be undone. |
-| **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK; if it isn't installed, the app offers to install it and installs only after you confirm. |
+| **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK. The desktop app includes it; the browser version offers to install it and does so only after you confirm. |
 | **Compare before vs after** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
 | **Draft MTP** (optional) | For models with multi-token-prediction layers, measures speed with Draft MTP off and on, and lets you turn it on only if it actually helps on your machine. |
 | **Draft models** (optional) | Finds smaller models in your library that can draft tokens for a bigger one (same vocabulary), and measures whether any of them actually speeds it up. |
@@ -71,6 +78,8 @@ Flash attention and GPU offload are left on LM Studio's automatic settings. In L
 
 ## Browser version requirements
 
+The desktop app above is the simplest choice on Windows and Mac. The browser version is the same interface run from the source with Python.
+
 - **Python 3.10 or newer** on the computer that runs the app.
 - **LM Studio 0.4 or newer.**
 - If LM Studio runs on a **different** computer: **key-based SSH login** to it (a password login won't work), and **Python 3** on that computer. Python 3 ships with recent macOS once the Command Line Tools are installed, and with most Linux distributions.
@@ -95,7 +104,7 @@ Flash attention and GPU offload are left on LM Studio's automatic settings. In L
 
 OpenSSH is built into Windows 10 and 11. If `ssh` isn't recognised, add it under **Settings → System → Optional features → OpenSSH Client**.
 
-## Install on macOS
+## Install the browser version on macOS or Linux
 
 1. **Install Python 3** if you don't have it. Either install Apple's Command Line Tools:
    ```bash
@@ -172,7 +181,7 @@ Hover over any button, option or field to see what it does.
 
 ### Background tasks and progress
 
-Benchmarks, comparisons and test runs run in the background, one at a time. A panel at the bottom right shows each task's current step, a progress bar, the time so far and the time left, and has a **Stop** button. The browser tab's title shows the percentage too. You can switch tabs or close the page and come back: the task keeps running as long as the app's own window (`run.bat` or `run.sh`) stays open, and the computer running the app is kept awake meanwhile.
+Benchmarks, comparisons and test runs run in the background, one at a time. A panel at the bottom right shows each task's current step, a progress bar, the time so far and the time left, and has a **Stop** button. The browser tab's title shows the percentage too. You can switch tabs, minimize the window, or close the browser page and come back: the task keeps running as long as the app stays open (for the browser version, that is the `run.bat` or `run.sh` window), and the computer running the app is kept awake meanwhile.
 
 **Stop** unloads the test copy of the model at once, puts back any settings file the task had swapped, and keeps every result finished so far. If the app is closed in the middle of a task that had swapped a settings file, the next scan puts that file back and records it in History. Applying or restoring settings waits until no task is running.
 
@@ -265,17 +274,29 @@ Draft models help most when the big model is dense and slow per token. For examp
 | Context cap | 0 (model maximum) | Upper limit for every model, for example 131072. |
 | GGUF KV quantization | Auto | 8-bit K/V cache only when it allows a longer context. |
 | MLX KV quantization | Never | Same, for MLX models (experimental in LM Studio). |
+| Check for updates | Automatically | Desktop app only: ask the website for a newer version when the app opens and once a day, or **Only when I ask**. |
 | Theme | System | Picker in the top-right corner: System (follows your OS), Light, Dark, Charcoal or Midnight. Remembered between runs. |
 
-## Browser version security
+## Security
+
+**Both versions**
+
+- SSH runs in batch mode with key authentication only. The app never asks for, stores or sends a password, and never accepts unknown host keys. SSH targets and the remote Python command are checked against strict patterns, so option or shell injection is rejected.
+- The helper writes only `.json` files inside LM Studio's per-model config folder, and checks that every file is valid JSON before writing any of them.
+- A strict Content-Security-Policy is applied, and the page never inserts model names or file contents as HTML.
+- Your settings, history and results stay on your computer.
+
+**Desktop app**
+
+- The window calls the program directly, so no local web server or port is opened.
+- Updates come only from `lmstudioconfig.digitalgods.ai` over HTTPS. A download with the wrong size or SHA-256 is refused. On a Mac, the new app must also be signed by the same developer as the one it replaces.
+
+**Browser version**
 
 - The web UI listens on **127.0.0.1 only**, so it can't be reached from your network.
 - Every API call needs a random token, created fresh on each start, that lives in the page. Other websites can't read it, and requests whose `Host` or `Origin` doesn't match are refused. This blocks cross-site request forgery and DNS-rebinding attacks.
-- A strict Content-Security-Policy is applied, and the page never inserts model names or file contents as HTML.
-- SSH runs in batch mode with key authentication only. The app never asks for, stores or sends a password, and never accepts unknown host keys. SSH targets and the remote Python command are checked against strict patterns, so option or shell injection is rejected.
-- The remote helper writes only `.json` files inside LM Studio's per-model config folder, and checks that every file is valid JSON before writing any of them.
 - The SDK is installed only after you confirm, with a pinned version range (`lmstudio>=1.5,<2`), into the app's own `.venv`.
-- Your settings and history are stored in `data/` next to the app. That folder is git-ignored and never leaves your computer.
+- Settings and history are stored in `data/` next to the app. That folder is git-ignored.
 
 ## Limitations
 
@@ -292,25 +313,66 @@ Draft models help most when the big model is dense and slow per token. For examp
 
 ## Development
 
+The desktop app is Go and [Wails](https://wails.io) around the web UI in `lmconfig/static`. Go handles discovery, model inspection, optimization, history, SSH and reports. Benchmarks and tests run in a bundled private Python with the LM Studio SDK. On Windows that part is unpacked under `%LOCALAPPDATA%\LMStudioConfig` on first use; on a Mac it stays inside the app. The browser version is Python only.
+
+### Build on Windows
+
+You need Go 1.23.5 or compatible, Wails CLI 2.11.0 and the standard 64-bit CPython 3.14. In PowerShell, in the checkout:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-worker.txt
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+.\build-desktop.ps1
+```
+
+This packs the Python part, runs the tests and builds `build\bin\LMStudioConfig.exe`. Add `-CheckUI` to click through the real window as well, and `-Installer` to make the installer in `dist\` (needs Inno Setup 6). A plain `wails build` without the `bundled` tag is for development and uses the checkout's virtual environment.
+
+### Build on a Mac
+
+You need an Apple silicon Mac, Go, Wails CLI 2.11.0, Xcode's Command Line Tools and a relocatable CPython from [python-build-standalone](https://github.com/astral-sh/python-build-standalone):
+
 ```bash
+PYTHON_HOME=/path/to/python ./build-mac.sh
+```
+
+This makes a test build in `build/bin`. To make a signed and notarized download in `dist/`, also set `SIGN` and `NOTARY`, described at the top of the script.
+
+### Tests
+
+```bash
+go test ./...
 python -m unittest discover -s tests -v
 ```
 
-GitHub Actions runs them on Windows and macOS with Python 3.10 and 3.13 on every push. The tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library.
+The Go tests cover the desktop app, including updates that are damaged or incomplete. The Python tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library. GitHub Actions runs the Python tests on Windows and macOS with Python 3.10 and 3.13 on every push.
+
+### Publish a version
+
+Set `productVersion` in `wails.json`, build both installers into `dist/`, then run `python tools/publish.py "What's new"`. It uploads the installers and `site/`, checks the uploaded copies, and last of all updates the file that installed copies read. The server's address comes from `publish.local.json`, which is git-ignored.
+
+### Layout
 
 ```
+main.go, desktop.go       the window, and the calls the UI makes
+discovery.go, scan.go     finds LM Studio, reads the library
+models.go, optimizer.go   KV-cache model and per-model proposals
+history.go, reports.go    SQLite history, report data
+transport.go, worker.go   files here or over SSH, the Python part
+update*.go, bundle_*.go   updates and bundled files for each system
 lmconfig/
+  static/         the web UI (HTML, CSS, JS), used by both versions
   agent.py        helper that runs on the LM Studio machine (probe, estimate, read and write configs)
-  transport.py    runs the helper in-process or over SSH
-  optimizer.py    KV-cache model and per-model proposals
-  discovery.py    LM Studio finder
-  db.py           SQLite snapshot history
-  sdk_support.py  SDK detection, install, benchmarks, Draft MTP, draft models and before/after comparisons
-  suite.py        the test suite: tests, question sets and their grading rules, time estimates
+  suite.py        the test suite: tests, grading rules, time estimates
+  catalogue.json  the list of tests
+  sdk_support.py  benchmarks, Draft MTP, draft models and before/after comparisons
   jobs.py         background tasks with progress, time left and stop
-  server.py       local web server and JSON API
-  static/         the web UI (HTML, CSS, JS)
-run.bat / run.sh  launchers
+  transport.py, optimizer.py, discovery.py, db.py, server.py   the browser version
+packaging/        icon and Windows installer
+site/             the website
+tools/            packing the Python part, license notices, publishing
+tests/            Python and report tests
+run.bat / run.sh  start the browser version
 ```
 
 ## License

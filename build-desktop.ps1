@@ -1,4 +1,4 @@
-param([switch]$CheckUI)
+param([switch]$CheckUI, [switch]$Installer)
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
@@ -24,6 +24,16 @@ try {
     wails build -tags bundled -skipbindings
     if ($LASTEXITCODE) { throw "Desktop build failed" }
     Get-Item build/bin/LMStudioConfig.exe
+    if ($Installer) {
+        $version = (Get-Content -Raw wails.json | ConvertFrom-Json).info.productVersion
+        & $python tools/notices.py dist/NOTICES.txt
+        if ($LASTEXITCODE) { throw "Collecting licenses failed" }
+        $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $iscc) { throw "Install Inno Setup 6" }
+        & $iscc /Q "/DVersion=$version" packaging\installer.iss
+        if ($LASTEXITCODE) { throw "Installer build failed" }
+        Get-Item "dist/LMStudioConfig-Setup-$version-windows-x64.exe"
+    }
 } finally {
     Pop-Location
 }
