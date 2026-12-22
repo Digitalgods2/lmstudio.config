@@ -22,3 +22,17 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Run the tests (standard library only)
         run: python -m unittest discover -s tests -v
+
+  go:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test -count=1 -v ./...

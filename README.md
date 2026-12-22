@@ -345,7 +345,7 @@ go test ./...
 python -m unittest discover -s tests -v
 ```
 
-The Go tests cover the desktop app, including updates that are damaged or incomplete. The Python tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library. GitHub Actions runs the Python tests on Windows and macOS with Python 3.10 and 3.13 on every push.
+The Go tests cover the desktop app, including updates that are damaged or incomplete. The Python tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library. GitHub Actions runs both sets on Windows and macOS on every push, the Python tests with Python 3.10 and 3.13.
 
 ### Publish a version
 
