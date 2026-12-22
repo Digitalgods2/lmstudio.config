@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -175,5 +177,29 @@ func TestIdentify(t *testing.T) {
 	defer srv.Close()
 	if r := identify(srv.URL); r["api"] != "v0" || len(r["loaded"].([]string)) != 1 {
 		t.Fatal(r)
+	}
+}
+
+// A worker that crashed has no jobs left, so it must not keep the window from closing.
+func TestCrashedWorkerIsNotBusy(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := bufio.NewReader(out)
+	for err == nil {
+		_, err = r.ReadByte()
+	}
+	a := &Desktop{worker: worker{cmd: cmd, in: in, out: r}}
+	if a.busy() {
+		t.Fatal("a crashed worker counts as busy")
 	}
 }

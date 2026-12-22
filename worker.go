@@ -88,7 +88,7 @@ func (a *Desktop) sdk(path string, args any) (M, error) {
 func (a *Desktop) busy() bool {
 	r, err := a.sdk("/api/jobs", nil)
 	if err != nil {
-		return true
+		return a.worker.cmd != nil // a worker that crashed was cleared, and its jobs ended with it
 	}
 	for _, j := range list(r["jobs"]) {
 		s := obj(j)["status"]
