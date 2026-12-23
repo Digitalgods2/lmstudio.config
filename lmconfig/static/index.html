@@ -5,21 +5,33 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="lmconfig-token" content="__LMCONFIG_TOKEN__">
 <title>lmstudio.config</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%237464df' d='M2 9 16 2l14 7-14 7ZM2 16l4-2 10 5 10-5 4 2-14 7ZM2 23l4-2 10 5 10-5 4 2-14 7Z'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
-  <h1>lmstudio.config</h1>
-  <nav>
-    <button data-tab="models" class="active" title="Your LM Studio models: current settings, proposed settings, benchmarks and Apply.">Models</button>
+  <h1><svg class="brand" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+    <path d="m3 21 13 7 13-7" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="m3 15 13 7 13-7" stroke="currentColor" opacity=".68" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M2 9 16 2l14 7-14 7Z" fill="currentColor"/>
+  </svg>lmstudio.config</h1>
+  <nav aria-label="Main">
+    <span class="nav-label">Workspace</span>
+    <button data-tab="setup" class="active" aria-current="page">Quick Setup</button>
+    <button data-tab="models" title="Your LM Studio models: current settings, proposed settings, benchmarks and Apply.">Models</button>
+    <button data-tab="research" title="Look up model settings and review sources.">Research</button>
     <button data-tab="testing" title="Choose tests and models, and run them in the background: speed, memory, long context, tool calling, JSON, reasoning, coding and more.">Testing</button>
     <button data-tab="reports" title="Charts that compare your models: fastest, best for agents, longest usable context, memory, quality and more.">Reports</button>
+    <span class="nav-label">Manage</span>
+    <button data-tab="history" title="Every backup, apply and restore, with one-click undo.">History</button>
     <button data-tab="connect" title="Find LM Studio on this computer or your network, and test the connection.">Connection</button>
     <button data-tab="settings" title="Where LM Studio is, how to reach its files, and how the optimizer sizes models.">Settings</button>
-    <button data-tab="history" title="Every backup, apply and restore, with one-click undo.">History</button>
   </nav>
-  <span class="status-wrap"><span id="activity" class="spinner big hidden" role="img" aria-label="Working" title="Working: the app is busy with the task shown next to this."></span><span id="status" class="muted"></span></span>
-  <label class="theme-picker" title="Color theme for this app. Your choice is remembered."><span class="swatch" aria-hidden="true"></span>Theme
+  <div class="activity-area">
+    <div class="status-wrap" role="status"><span id="activity" class="spinner big hidden" aria-hidden="true"></span><span id="status" class="muted"></span></div>
+    <button id="job-toggle" class="hidden" aria-expanded="false" aria-controls="jobs"></button>
+  </div>
+  <label class="theme-picker" title="Color theme for this app. Your choice is remembered.">Theme
   <select id="theme" aria-label="Theme" title="Color theme for this app. Your choice is remembered.">
     <option value="system" title="Follow your computer's light or dark setting.">System</option>
     <option value="light" title="Light background with dark text.">Light</option>
@@ -31,26 +43,87 @@
 
 <main>
   <div id="update-banner" class="banner hidden" role="status"></div>
-  <section id="tab-models">
-    <div class="bar">
-      <button id="scan" class="primary" title="Read every model and its saved settings from LM Studio and calculate the best settings. Changes nothing.">Scan library</button>
+  <section id="tab-setup">
+    <div class="page-heading"><div><h2>Quick Setup</h2><p>Give your models room for longer conversations and documents.</p></div>
+      <button class="text-button" id="setup-target"></button>
+    </div>
+    <div id="setup-panel"></div>
+  </section>
+  <section id="tab-models" class="hidden">
+    <div class="page-heading">
+      <div><h2>Models</h2><p>Check how much each model can read and which settings fit your computer.</p></div>
+    </div>
+    <div id="library-intro">
+      <div class="card library-hero">
+        <div>
+          <h3>Start with a library scan</h3>
+          <p class="muted">Find the models you’ve downloaded in LM Studio. The first scan backs up your settings. You choose which changes to save.</p>
+          <div class="row" id="scan-start"></div>
+        </div>
+        <svg viewBox="0 0 360 220" class="library-art" fill="none" aria-hidden="true">
+          <defs>
+            <pattern id="grid-points" width="14" height="14" patternUnits="userSpaceOnUse">
+              <circle cx="2" cy="2" r="1" fill="currentColor" opacity=".26"/>
+            </pattern>
+            <linearGradient id="top-layer" x2="1" y2="1">
+              <stop stop-color="#c5c1ff"/><stop offset="1" stop-color="#7665ef"/>
+            </linearGradient>
+            <path id="layer" d="M83 100q-7-4 0-8l90-46q7-4 14 0l90 46q7 4 0 8l-90 46q-7 4-14 0Z"/>
+          </defs>
+          <rect x="12" y="12" width="336" height="196" fill="url(#grid-points)"/>
+          <g stroke="currentColor" opacity=".7" stroke-dasharray="4 5">
+            <path d="M27 135h29l40-20M104 60 69 42H35M250 70l41-21h32M223 142l62 32h42"/>
+          </g>
+          <g fill="currentColor">
+            <circle cx="27" cy="135" r="3.5"/><circle cx="35" cy="42" r="3.5"/>
+            <circle cx="323" cy="49" r="3.5"/><circle cx="327" cy="174" r="3.5"/>
+          </g>
+          <use href="#layer" y="46" fill="#4b3f9d" stroke="#9588ff"/>
+          <use href="#layer" y="22" fill="#6455cd" stroke="#c3baff"/>
+          <use href="#layer" y="-2" fill="#8476ee" stroke="#d0caff"/>
+          <use href="#layer" y="-25" fill="url(#top-layer)" stroke="#dddafe"/>
+          <g transform="matrix(1 .52 -1 .52 180 71)" stroke="#28215f" stroke-width="4" stroke-linecap="round">
+            <path d="M-33-20h66m-66 20h66m-66 20h66"/>
+            <g fill="#fff"><circle cx="-10" cy="-20" r="6"/><circle cx="16" cy="0" r="6"/><circle cx="-17" cy="20" r="6"/></g>
+          </g>
+        </svg>
+      </div>
+      <div id="library-guide" class="research-guide"></div>
+    </div>
+    <div id="library-tools" class="hidden">
+      <div class="bar" id="library-actions">
+      <button id="scan" class="primary" title="Check your library and calculate suggested settings. No suggestions are applied.">Scan library</button>
       <button id="apply" disabled title="Back up the current files, then write the proposed settings for every ticked model. LM Studio uses them the next time each model loads.">Apply selected</button>
       <button id="backup" title="Save a copy of every per-model settings file to the history database, without changing anything.">Back up now</button>
       <span id="scan-summary" class="muted"></span>
+      </div>
+      <div class="bar" id="library-filter">
+        <input id="find-model" type="search" placeholder="Search models" aria-label="Search models">
+        <span id="model-count" class="muted small" role="status"></span>
+        <button id="select-models" class="text-button">Select all</button>
+      </div>
     </div>
     <div id="sdk-banner" class="banner hidden"></div>
-    <div id="models"><p class="muted">Scan to read every model in LM Studio and calculate settings for it. Nothing is written until you click Apply, and every apply is backed up first.</p></div>
+    <div id="models"></div>
   </section>
 
   <section id="tab-testing" class="hidden">
-    <h2>Testing</h2>
-    <p class="muted">Choose tests and models, then click Run. Tests run in the background, one model at a time. Keep the app open and check the Reports tab as results arrive.</p>
+    <div class="page-heading"><div><h2>Testing</h2><p>Pick a test plan and the models to run. Keep the app open and follow the results in Reports.</p></div></div>
     <div id="testing"><p class="muted">Loading…</p></div>
+  </section>
+
+  <section id="tab-research" class="hidden">
+    <div class="page-heading"><div><h2>Research</h2><p>Find published settings for your model. Compare the results before you save.</p></div>
+      <div id="research-tools"></div>
+    </div>
+    <div id="research-form"></div>
+    <div id="research-status" role="status"></div>
+    <div id="research-results"></div>
   </section>
 
   <section id="tab-reports" class="hidden">
     <div class="report-heading">
-      <h2>Reports</h2>
+      <div><h2>Reports</h2><p class="muted">Compare your test results and find a model for your task.</p></div>
       <div role="group" aria-label="Report mode">
         <button id="simple-mode">Simple reports</button>
         <button id="advanced-mode">Advanced reports</button>
@@ -60,15 +133,20 @@
   </section>
 
   <section id="tab-connect" class="hidden">
-    <h2>Find LM Studio</h2>
-    <p class="muted">Looks for an LM Studio server on this computer and on your local network (the /24 subnet of each network adapter).</p>
-    <div class="bar"><button id="discover" class="primary" title="Scan this computer and your local network for LM Studio servers on the ports listed in Settings.">Find LM Studio</button><button id="test" title="Check that the LM Studio server answers at the saved URL, and that the app can read its settings files (directly or over SSH).">Test connection</button></div>
+    <div class="page-heading"><div><h2>Connection</h2><p>Check the saved connection or find an LM Studio server on your network.</p></div></div>
+    <div class="card connect-intro">
+      <h3>Is LM Studio running?</h3>
+      <p>Start the server in LM Studio’s Developer tab. Test your saved connection first if you already know the address.</p>
+      <p id="server-address" class="muted"></p>
+    <div class="bar"><button id="test" class="primary" title="Check that the LM Studio server answers at the saved URL, and that the app can read its settings files (directly or over SSH).">Test connection</button><button id="discover" title="Scan this computer and your local network for LM Studio servers on the ports listed in Settings.">Find LM Studio</button><button id="edit-connection">Edit connection</button></div>
+      <p class="muted small">Find LM Studio checks this computer and nearby addresses on each local network.</p>
+    </div>
     <div id="discover-results"></div>
     <div id="test-results"></div>
   </section>
 
   <section id="tab-settings" class="hidden">
-    <h2>Settings</h2>
+    <div class="page-heading"><div><h2>Settings</h2><p>Choose where to find LM Studio and how much memory to set aside for models.</p></div></div>
     <form id="settings-form" autocomplete="off">
       <fieldset>
         <legend>LM Studio server</legend>
@@ -76,7 +154,7 @@
         <label title="Ports the finder tries on each address, separated by spaces or commas. LM Studio uses 1234 unless you changed it.">Ports to scan when finding <input name="discovery_ports" placeholder="1234" title="Ports the finder tries on each address, separated by spaces or commas. LM Studio uses 1234 unless you changed it."></label>
       </fieldset>
       <fieldset>
-        <legend>File access (where LM Studio keeps its per-model settings)</legend>
+        <legend>Model settings files</legend>
         <label title="LM Studio is installed on the same computer as this app: its settings files are read and written directly."><input type="radio" name="access" value="local" title="LM Studio is installed on the same computer as this app: its settings files are read and written directly."> LM Studio runs on this computer</label>
         <label title="LM Studio is on another computer: the app reaches its settings files over SSH with key-based login."><input type="radio" name="access" value="ssh" title="LM Studio is on another computer: the app reaches its settings files over SSH with key-based login."> LM Studio runs on another computer: use SSH</label>
         <div id="ssh-fields">
@@ -88,7 +166,8 @@
         </div>
       </fieldset>
       <fieldset>
-        <legend>Optimizer</legend>
+        <legend>Memory and context</legend>
+        <p class="muted">Context is how much text a model can hold at once. Larger contexts use more memory.</p>
         <label title="How much of the LM Studio computer's memory one model, plus its full context, may use. 70% leaves room for the operating system and other apps. Lower it if you run other heavy work alongside.">Memory budget, % of RAM (or VRAM) <input name="memory_budget_percent" type="number" min="10" max="95" step="1" title="How much of the LM Studio computer's memory one model, plus its full context, may use. 70% leaves room for the operating system and other apps. Lower it if you run other heavy work alongside."></label>
         <label title="A fixed memory budget in GiB that replaces the percentage above. 0 means use the percentage.">Memory budget in GiB (overrides %, 0 = off) <input name="memory_budget_gb" type="number" min="0" step="0.5" title="A fixed memory budget in GiB that replaces the percentage above. 0 means use the percentage."></label>
         <label title="Never set a context longer than this many tokens, e.g. 131072. 0 lets each model go up to its own maximum if memory allows.">Context cap in tokens (0 = model maximum) <input name="context_cap" type="number" min="0" step="1024" title="Never set a context longer than this many tokens, e.g. 131072. 0 lets each model go up to its own maximum if memory allows."></label>
@@ -109,15 +188,16 @@
   </section>
 
   <section id="tab-history" class="hidden">
-    <h2>History</h2>
-    <p class="muted">Every backup, apply and restore. "Restore" puts the files back the way they were just before that snapshot. Restores are recorded too, so they can be undone.</p>
+    <div class="page-heading"><div><h2>History</h2><p>Review saved changes or restore earlier settings. You can undo a restore too.</p></div></div>
     <div id="history"></div>
   </section>
 </main>
 <aside id="jobs" class="jobs hidden" aria-live="polite" aria-label="Background tasks"></aside>
 <dialog id="viewer"><pre id="viewer-text"></pre><form method="dialog"><button title="Close this window.">Close</button></form></dialog>
 <script src="/app.js"></script>
+<script src="/research.js"></script>
 <script src="/reports.js"></script>
 <script src="/simple.js"></script>
+<script src="/setup.js"></script>
 </body>
 </html>

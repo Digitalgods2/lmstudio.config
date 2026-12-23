@@ -17,6 +17,17 @@ function model(rel, results) {
 const speed = (n,context=16384)=>["speed",{tokens_per_second:n,context}];
 const coding = (passed,total=8)=>["coding",{passed,total,score:passed/total}];
 
+test("Research counts only matching model files, newest comparison first",()=>{
+  const rows=["first","second","replaced","untested"].map(rel=>({rel,m:{weights_bytes:123}}));
+  const trials={
+    first:{size:123,measured_at:"2026-02-01"},
+    second:{size:123,measured_at:"2026-02-03"},
+    replaced:{size:321,measured_at:"2026-02-04"}
+  };
+  assert.deepEqual(context.comparedModels(rows,trials).map(f=>f.rel),["second","first"]);
+  assert.equal(context.comparedModels(rows,undefined).length,0);
+});
+
 test("a skipped size is never a perfect result or a zero",()=>{
   const f = model("a",[["recall_long",{sizes:{131072:{found:2,of:3},262144:{skipped:"maximum context"}}}]]);
   assert.equal(f.recallBest,null);

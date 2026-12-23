@@ -470,7 +470,25 @@ def memstat(_req):
         used = int(ms.ullTotalPhys - ms.ullAvailPhys)
     else:
         raise RuntimeError("Can't read memory use on %s" % system)
-    return {"used_bytes": used}
+    result = {"used_bytes": used}
+    if _req.get("available"):
+        if system == "Windows":
+            total = int(ms.ullTotalPhys)
+        elif system == "Linux":
+            total = kb["MemTotal"] * 1024
+        else:
+            total = int(subprocess.check_output(["sysctl", "-n", "hw.memsize"], timeout=5))
+        if total:
+            result["available_bytes"] = max(0, total - used)
+        if system != "Darwin" and shutil.which("nvidia-smi"):
+            try:
+                free = subprocess.check_output(
+                    ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                    text=True, timeout=5, stderr=subprocess.DEVNULL)
+                result["free_vram_bytes"] = sum(int(x) for x in free.split()) * 1024 ** 2
+            except (OSError, subprocess.SubprocessError, ValueError):
+                pass
+    return result
 
 
 def whoami(_req):

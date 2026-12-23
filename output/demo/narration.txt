@@ -1,0 +1,11 @@
+Which local A I model should you use?
+
+With L M Studio dot config, compare them on your own hardware.
+
+We hid three codes in a massive document. Both models found all three.
+
+In a separate test, Qwen wrote four times faster.
+
+But on the coding test? Muse Glimmer got all eight questions right.
+
+Pick your task. Find your model.

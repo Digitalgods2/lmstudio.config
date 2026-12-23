@@ -439,15 +439,15 @@ def _is_selected(entry, model):
     return tail in rel or rel.endswith(tail)
 
 
-def config_facts(text, variant):
+def config_facts(text, variant, *, context=None, mtp_override=None):
     """Context, Draft MTP, KV precision and full-context memory for one per-model config text."""
     try:
         cfg = json.loads(text) if text else {}
     except ValueError:
         cfg = {}
     load = _fields(cfg, "load") if cfg else {}
-    ctx = load.get(K_CTX)
-    mtp = load.get(K_MTP)
+    ctx = context if context is not None else load.get(K_CTX)
+    mtp = load.get(K_MTP) if mtp_override is None else mtp_override
     kq = load.get(K_KQ) if variant.get("format") == "gguf" else None
     mq = load.get(K_MLXQ) if variant.get("format") != "gguf" else None
     q8 = bool((isinstance(kq, dict) and kq.get("checked")) or (isinstance(mq, dict) and mq.get("enabled")))

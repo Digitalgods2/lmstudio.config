@@ -178,7 +178,7 @@ func (a *Desktop) scan(tid string) (M, error) {
 					sel = tail
 				}
 				v["selected_variant"] = strings.Contains(strings.ToLower(str(m["rel"])), sel)
-				for _, kind := range []string{"mtp", "draft", "speed", "compare"} {
+				for _, kind := range []string{"mtp", "draft", "speed", "compare", "setup"} {
 					field := kind + "_benchmark"
 					if kind == "compare" {
 						field = "comparison"
@@ -194,6 +194,7 @@ func (a *Desktop) scan(tid string) (M, error) {
 	}
 	attachDrafts(rows)
 	a.plan = plan
+	a.scanID++
 	a.target = tid
 	orphans := []string{}
 	for k := range live {
@@ -207,5 +208,5 @@ func (a *Desktop) scan(tid string) (M, error) {
 		host[k] = p[k]
 	}
 	b, why := budget(mem, a.settings)
-	return M{"target": tid, "host": host, "memory": mem, "budget_bytes": b, "budget_why": why, "models": rows, "orphan_configs": orphans, "restored_pending": restored}, nil
+	return M{"scan_id": a.scanID, "target": tid, "host": host, "memory": mem, "budget_bytes": b, "budget_why": why, "models": rows, "orphan_configs": orphans, "restored_pending": restored}, nil
 }

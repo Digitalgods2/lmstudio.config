@@ -1,0 +1,27 @@
+lmstudio.config  |  Full feature tour
+5 min 19 sec  /  1920 × 1080  /  30 fps  /  stereo
+
+00:00  Introduction
+00:18  Desktop and browser editions, themes
+00:27  Connection, discovery, server checks, remote access and SSH
+00:49  Library scan, automatic backup, versions and missing files
+01:01  Memory budget, context length and cache compression
+01:29  Proposed settings, file inspection, apply and reload
+01:53  History, undo, manual backup and changed files
+02:12  Benchmark and before-and-after comparison
+02:34  Draft MTP and helper models
+02:58  Quick, Standard, Full and custom tests
+03:33  Background jobs and stopping early
+03:42  Simple Reports and comparison priorities
+03:53  A measured example of recall, writing and coding
+04:18  Model cards, glossary, printing and PDF
+04:31  Advanced Reports, automation weights, variants, trends and CSV
+05:05  Closing workflow
+
+The Windows desktop and browser editions share the interface shown here. Screens were captured from the application frontend. Atlas, Lumen and Orbit illustrate a temporary library. Network discovery and job progress are simulated. The scan, apply and restore exercise ran against an isolated library and the restored file matched the original byte for byte.
+
+Report charts use saved measurements from one setup with shortened display names. The 256K recall example shows three codes retrieved by each model. Estimated times for 500 tokens use generation speeds of 67.10 and 16.62 tokens per second. Loading and prompt reading are excluded. Coding scores were 7/8 and 8/8. Results depend on the model, settings and hardware.
+
+The narration is AI-generated using the OpenAI speech skill, speak-batch --voice onyx --response-format wav --attempts 2. See narration.txt and voice-direction.txt. Pacing was adjusted by section while retaining the lower pitch of the preview. The original synthesized music and sound effects were arranged for this cut.
+
+The workstation, graphics card, editor and document stills were created with built-in ImageGen. Prompts are in image-prompts.txt and ../demo/image-prompt.txt. Animated illustrations and app crops were composited locally. The MP4 includes chapters and optional English captions. An SRT is included for other players and editing.

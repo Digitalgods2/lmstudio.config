@@ -1,0 +1,441 @@
+1
+00:00:00,567 --> 00:00:03,288
+How much can your local AI remember?
+
+2
+00:00:03,298 --> 00:00:05,696
+What happens if you give it more memory?
+
+3
+00:00:05,706 --> 00:00:07,782
+And if a change makes things worse,
+
+4
+00:00:07,792 --> 00:00:08,940
+how do you get back?
+
+5
+00:00:09,500 --> 00:00:12,924
+lmstudio.config brings
+your library, settings,
+
+6
+00:00:12,934 --> 00:00:17,521
+tests, and reports together.
+Let's take a tour.
+
+7
+00:00:18,367 --> 00:00:21,560
+The Windows app includes
+the benchmarking tools.
+
+8
+00:00:21,570 --> 00:00:23,513
+There's also a browser
+edition for Windows,
+
+9
+00:00:23,523 --> 00:00:26,730
+Mac, and Linux. I'll
+use the Midnight theme.
+
+10
+00:00:27,567 --> 00:00:31,784
+In Connection, search this
+computer and your local network.
+
+11
+00:00:31,794 --> 00:00:35,746
+Choose a server. Test
+connection checks two things.
+
+12
+00:00:35,756 --> 00:00:39,542
+Does the server answer? Can the
+app read your settings files?
+
+13
+00:00:40,100 --> 00:00:44,507
+For a second machine, set the server
+address and configure key-based SSH
+
+14
+00:00:44,517 --> 00:00:48,744
+access. You can customize the
+discovery ports here too.
+
+15
+00:00:49,600 --> 00:00:52,396
+Scan your library under Models.
+
+16
+00:00:52,406 --> 00:00:55,429
+The first scan backs up
+existing model settings.
+
+17
+00:00:55,439 --> 00:00:58,386
+Look for alternate versions,
+the selected download,
+
+18
+00:00:58,396 --> 00:01:00,515
+and any missing files.
+
+19
+00:01:01,367 --> 00:01:05,376
+See this memory bar? Part of
+your memory holds the model.
+
+20
+00:01:05,386 --> 00:01:07,537
+Another part tracks the conversation.
+
+21
+00:01:07,547 --> 00:01:09,524
+And the software needs room to run.
+
+22
+00:01:10,100 --> 00:01:12,877
+Longer conversations
+can take more space.
+
+23
+00:01:12,887 --> 00:01:15,853
+The app estimates that cost from
+the model's architecture and,
+
+24
+00:01:15,863 --> 00:01:18,889
+where available, LM
+Studio's own estimates.
+
+25
+00:01:19,467 --> 00:01:22,205
+The default budget is seventy percent.
+
+26
+00:01:22,215 --> 00:01:25,068
+Set a fixed amount, cap
+the conversation length,
+
+27
+00:01:25,078 --> 00:01:28,247
+or allow cache compression when
+it makes room for more text.
+
+28
+00:01:29,100 --> 00:01:32,445
+Each proposed change
+comes with a reason.
+
+29
+00:01:32,455 --> 00:01:36,294
+Compare the context limits, or
+inspect the actual settings files.
+
+30
+00:01:36,304 --> 00:01:40,109
+Personal choices like your
+system prompt stay in place.
+
+31
+00:01:40,667 --> 00:01:43,823
+Let's apply one change
+in this demo library.
+
+32
+00:01:43,833 --> 00:01:45,927
+I'll select the model and confirm.
+
+33
+00:01:45,937 --> 00:01:47,842
+The app saves the previous settings,
+
+34
+00:01:47,852 --> 00:01:50,287
+writes the file, and checks it.
+
+35
+00:01:50,297 --> 00:01:52,492
+Reload the model to
+use the new defaults.
+
+36
+00:01:53,333 --> 00:01:56,129
+Changed your mind? In History,
+
+37
+00:01:56,139 --> 00:01:59,219
+inspect both versions.
+Restore a single file,
+
+38
+00:01:59,229 --> 00:02:01,816
+or undo an entire group.
+
+39
+00:02:01,826 --> 00:02:04,093
+Even the restore gets
+its own history entry.
+
+40
+00:02:04,667 --> 00:02:07,443
+Make a manual backup anytime.
+
+41
+00:02:07,453 --> 00:02:09,529
+If a file changes after your scan,
+
+42
+00:02:09,539 --> 00:02:11,570
+you'll need to scan
+again before applying.
+
+43
+00:02:12,400 --> 00:02:15,120
+Benchmark loads a test copy.
+
+44
+00:02:15,130 --> 00:02:18,115
+It measures loading time,
+the wait for the first word,
+
+45
+00:02:18,125 --> 00:02:21,608
+and writing speed. Leave
+room for that extra copy.
+
+46
+00:02:22,167 --> 00:02:26,612
+Compare before and after uses the
+same prompts and test length.
+
+47
+00:02:26,622 --> 00:02:29,095
+It temporarily swaps the settings file,
+
+48
+00:02:29,105 --> 00:02:33,747
+then puts it back. Review the chart or
+table before deciding what to keep.
+
+49
+00:02:34,600 --> 00:02:41,073
+Draft MTP lets some models predict
+several pieces of an answer at once.
+
+50
+00:02:41,083 --> 00:02:42,571
+Test it off and on.
+
+51
+00:02:42,581 --> 00:02:44,353
+Check how many predictions were accepted
+
+52
+00:02:44,363 --> 00:02:46,817
+before deciding whether to enable it.
+
+53
+00:02:47,400 --> 00:02:49,608
+Or try a smaller helper.
+
+54
+00:02:49,618 --> 00:02:53,456
+For compatible models, the app matches
+vocabularies and tests up to three
+
+55
+00:02:53,466 --> 00:02:57,556
+candidates. You select the
+draft model in LM Studio.
+
+56
+00:02:58,400 --> 00:03:01,176
+For a broader picture, open Testing.
+
+57
+00:03:01,186 --> 00:03:03,694
+Quick checks writing speed, memory use,
+
+58
+00:03:03,704 --> 00:03:07,551
+following instructions, structured
+answers, and choosing tools.
+
+59
+00:03:07,561 --> 00:03:09,360
+Those tool calls are simulated.
+
+60
+00:03:09,933 --> 00:03:12,577
+Standard adds reading speed, reasoning,
+
+61
+00:03:12,587 --> 00:03:15,099
+coding, and long document recall.
+
+62
+00:03:15,109 --> 00:03:17,222
+It also checks how well
+a model handles one,
+
+63
+00:03:17,232 --> 00:03:19,611
+two, and four requests at once.
+
+64
+00:03:19,621 --> 00:03:21,867
+Generated code gets checked
+without running it.
+
+65
+00:03:22,433 --> 00:03:26,613
+Full adds longer documents
+and both drafting methods.
+
+66
+00:03:26,623 --> 00:03:28,471
+Or build a custom test.
+
+67
+00:03:28,481 --> 00:03:30,291
+Choose your models and exercises,
+
+68
+00:03:30,301 --> 00:03:32,066
+then check the estimated time.
+
+69
+00:03:32,900 --> 00:03:35,543
+Jobs run one at a time.
+
+70
+00:03:35,553 --> 00:03:38,604
+Keep the app open and
+switch tabs while you work.
+
+71
+00:03:38,614 --> 00:03:41,388
+You can stop early and
+keep completed results.
+
+72
+00:03:42,233 --> 00:03:46,148
+Simple Reports turns the numbers
+into everyday questions.
+
+73
+00:03:46,158 --> 00:03:49,598
+Which model answers sooner?
+Which uses less memory?
+
+74
+00:03:49,608 --> 00:03:52,442
+Choose a priority and pick the
+models you want to compare.
+
+75
+00:03:53,267 --> 00:03:56,197
+Here's a real example. We hid
+three codes near the beginning,
+
+76
+00:03:56,207 --> 00:03:58,517
+middle, and end of a very long document.
+
+77
+00:03:58,527 --> 00:04:02,917
+At the two hundred and
+fifty six K setting,
+
+78
+00:04:02,927 --> 00:04:04,653
+both models found all three.
+
+79
+00:04:05,233 --> 00:04:09,363
+Switch to writing speed. For
+a five hundred token reply,
+
+80
+00:04:09,373 --> 00:04:12,263
+that's roughly seven and a
+half seconds versus thirty,
+
+81
+00:04:12,273 --> 00:04:15,263
+once writing begins.
+But switch to coding,
+
+82
+00:04:15,273 --> 00:04:17,740
+and the slower model got
+one more question right.
+
+83
+00:04:18,567 --> 00:04:21,723
+Select a model for its report card.
+
+84
+00:04:21,733 --> 00:04:25,438
+Review strengths, limitations,
+and missing tests.
+
+85
+00:04:25,448 --> 00:04:27,637
+You can look up unfamiliar terms,
+
+86
+00:04:27,647 --> 00:04:30,034
+print the summary, or save a PDF.
+
+87
+00:04:30,867 --> 00:04:34,060
+Advanced Reports keeps
+all seventeen views.
+
+88
+00:04:34,070 --> 00:04:37,814
+Sort the leaderboard. Check how
+much memory a model actually used.
+
+89
+00:04:37,824 --> 00:04:41,388
+Or look for a combination of speed
+and accuracy that suits your work.
+
+90
+00:04:51,967 --> 00:04:54,648
+For automation, adjust
+how much tool use,
+
+91
+00:04:54,658 --> 00:04:58,320
+recall, speed, and
+formatting matter to you.
+
+92
+00:04:58,330 --> 00:05:01,448
+Compare different versions,
+follow performance over time,
+
+93
+00:05:01,458 --> 00:05:03,892
+or export the numbers to a spreadsheet.
+
+94
+00:05:04,733 --> 00:05:08,666
+Start with a scan. Make
+one change you can undo.
+
+95
+00:05:08,676 --> 00:05:11,056
+Then test it against the
+work you actually do.
+
+96
+00:05:12,516 --> 00:05:17,431
+lmstudio.config. Pick your
+task. Find your model.

@@ -484,7 +484,9 @@ def _already_loaded(client, m):
         return False
 
 
-def _load(client, m, context):
+def _load(ctx, client, m, context):
+    v = m["variant"]
+    sdk_support.check_memory(ctx.transport, v, context, v.get("current_text"))
     t0 = time.time()
     model = client.llm.load_new_instance(m["sdk_id"] or m["load_key"], BENCH_ID, ttl=1800, config={"contextLength": context})
     return model, time.time() - t0
@@ -542,7 +544,7 @@ def _run_model(job, ctx, lms, host, m, todo, est, where, step, record):
                 before = safe("memory", lambda: ctx.transport.call("memstat")["used_bytes"])
             model = None
             try:
-                model, load_s = _load(client, m, BASE_CTX)
+                model, load_s = _load(ctx, client, m, BASE_CTX)
             except Exception as e:
                 if job.cancelled:
                     raise
@@ -607,7 +609,7 @@ def _run_model(job, ctx, lms, host, m, todo, est, where, step, record):
             step("%s · loading at a %s-token context for the 32K tests" % (where, format(need, ",")))
             model = None
             try:
-                model, load_s = _load(client, m, need)
+                model, load_s = _load(ctx, client, m, need)
                 if "prefill_long" in todo:
                     job.progress("%s · prompt reading at 32K" % where)
                     r = safe("prefill_long", lambda: _prefill(model, 32 * K, run_seed))
@@ -644,7 +646,7 @@ def _run_model(job, ctx, lms, host, m, todo, est, where, step, record):
                 step("%s · loading at a %s-token context for the %dK recall test (slow)" % (where, format(need, ","), size // K))
                 model = None
                 try:
-                    model, load_s = _load(client, m, need)
+                    model, load_s = _load(ctx, client, m, need)
                     job.progress("%s · reading a %dK-token document; this can take several minutes" % (where, size // K))
                     r = safe("recall_long", lambda: _recall(model, ctx.url, size, run_seed))
                     if r:

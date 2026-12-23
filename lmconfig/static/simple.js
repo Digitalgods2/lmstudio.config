@@ -152,6 +152,8 @@ function planTests(tests, rows) {
 function viewModel(f) {
   const index = scan.models.findIndex(m => m.variants.some(v => v.rel === f.rel));
   openTab("models");
+  findModel.value = "";
+  filterModels();
   document.getElementById("card-" + index)?.scrollIntoView({block:"center"});
 }
 function choice(values, selected, change, label) {
@@ -348,6 +350,7 @@ function modelPanel(rows) {
     issues.map(([id,r]) => simpleP((simpleTestNames[id] || id) + " · " + (r.result.reason || r.result.error || r.status)))));
   const missing = ["speed","prefill","memory","recall", ...QUALITY.map(([id]) => id)].filter(t => !measured(f,t));
   panel.append(h("div", {class:"bar"}, simpleButton("Review model settings", () => viewModel(f)),
+    simpleButton("Research settings", () => { researchTab.selected = f.rel; openTab("research"); }),
     missing.length > 0 ? simpleButton("Choose missing tests", () => planTests(missing,[f])) : null,
     simpleButton("Compare versions", () => reportMode(false,"variants"))));
   return panel;
@@ -387,13 +390,39 @@ const simpleGlossary = {
   Variant: "Another download of the same model, often compressed differently.",
   Agent: "Software that uses a model to choose tools and carry out several steps.",
 };
+function comparedModels(rows, trials) {
+  return rows.filter(f => trials?.[f.rel] && trials[f.rel].size === f.m.weights_bytes)
+    .sort((a,b) => trials[b.rel].measured_at.localeCompare(trials[a.rel].measured_at));
+}
+
+function settingsComparison(rows, results) {
+  const panel = h("div", {class:"card report-trial"});
+  const picker = choice(results.map(f => [f.rel, modelName(f,rows)]), results[0].rel, showTrial, "Tested model");
+  function showTrial(rel) {
+    const trial = reportData.trials[rel];
+    panel.replaceChildren(h("div", {class:"section-head"}, h("h3", {}, "Last settings comparison"), picker),
+      simpleP("From Research · " + new Date(trial.measured_at).toLocaleString() + " · " +
+        Object.keys(trial.changes).map(k => RESEARCH_FIELDS[k].title).join(", "), "small muted"),
+      researchChart(trial), simpleButton("View comparison in Research", () => {
+        researchTab.selected = rel;
+        researchTab.reportId = trial.id;
+        openTab("research");
+      }));
+  }
+  showTrial(picker.value);
+  return panel;
+}
 function renderSimpleReports(rows) {
   const box = $("#reports");
   const root = h("div", {class:"sr-root"});
   box.replaceChildren(root);
   const tested = rows.filter(f => Object.values(f.latest).some(r => r.status === "ok")).length;
-  root.append(h("div", {class:"bar sr-intro"}, h("div", {}, h("h3", {}, "Which model should I use?"),
-    simpleP(reportData.target + " · " + tested + " of " + rows.length + " versions have successful tests")),
+  const compared = comparedModels(rows, reportData.trials);
+  const summary = [reportData.target, rows.length + (rows.length === 1 ? " model version" : " model versions")];
+  if (compared.length) summary.push(compared.length + " with settings comparisons");
+  if (tested) summary.push(tested + " with results from Testing");
+  root.append(h("div", {class:"bar sr-intro"}, h("div", {}, h("h3", {}, tested ? "Which model should I use?" : compared.length ? "Your Research results" : "Your library"),
+    simpleP(summary.join(" · "))),
     simpleButton("Refresh", e => busy(e.target,"Refreshing…",loadReports)),
     simpleButton("Print / Save PDF", () => TOKEN === "__LMCONFIG_TOKEN__" ? api("/api/print") : window.print())));
   if (!rows.length) {
@@ -401,20 +430,22 @@ function renderSimpleReports(rows) {
       simpleButton("Go to Models", () => openTab("models"))));
     return;
   }
-  if (!tested) root.append(h("div", {class:"card"}, h("h3", {}, "Start with a few tests"),
-    simpleP("The Quick tests cover writing speed, memory and automation. Benchmarks from Models use a different prompt and appear separately on report cards."),
+  if (compared.length) root.append(settingsComparison(rows, compared));
+  if (reportData.trialsUnavailable) root.append(simpleP("Saved Research comparisons couldn’t be loaded. Refresh to try again.", "warn-text"));
+  if (!tested) root.append(h("div", {class:"card"}, h("h3", {}, "Compare models with Quick tests"),
+    simpleP("Run the same speed, memory and instruction checks across your library. Research compares settings on one model separately."),
     simpleButton("Choose Quick tests", () => planTests(["speed","memory","instructions","json","tools"],rows.filter(f => f.selected)), "primary")));
   if (comparisonSet?.size && !rows.some(f => comparisonSet.has(f.rel))) comparisonSet = null;
   if (!documentSize) documentSize = [...RECALL_COLS].reverse().find(n => rows.filter(f => validRecall(recallAt(f,n))).length >= 2) || 32768;
   if (!rows.some(f => f.rel === simpleModel)) {
     simpleModel = compareFor(rows,"balance").leaders[0]?.f.rel || rows[0].rel;
   }
-  root.append(h("div", {class:"sr-tiles"}, ["speed","coding","documents","automation"].map(key => summaryTile(rows,key,documentSize))),
-    h("div", {class:"sr-links"},
+  if (tested) root.append(h("div", {class:"sr-tiles"}, ["speed","coding","documents","automation"].map(key => summaryTile(rows,key,documentSize))));
+  root.append(h("div", {class:"sr-links"},
       simpleButton("View a model card", () => focusReport("simple-card"), "sr-link"),
       simpleButton("Explain the charts", () => focusReport("simple-guide"), "sr-link"),
       simpleButton("Explain the terms", () => focusReport("simple-terms"), "sr-link")),
-    comparisonPanel(rows), modelPanel(rows));
+    ...(tested ? [comparisonPanel(rows)] : []), modelPanel(rows));
   const guide = h("section", {class:"card sr-help",id:"simple-guide",tabindex:"-1"},h("h3",{},"What do the charts mean?"),
     simpleP("Simple reports use the latest attempt for each test. Advanced charts can show earlier successful runs and separate benchmarks."),
     REPORT_INDEX.map(([id]) => h("details", {}, h("summary",{},simpleGuide[id][0]),simpleP(simpleGuide[id][1]),

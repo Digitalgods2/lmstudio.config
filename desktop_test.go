@@ -79,6 +79,36 @@ func TestApplyRestore(t *testing.T) {
 		t.Fatal("failed pending restore")
 	}
 }
+func TestSetupProtectsLaterEdits(t *testing.T) {
+	a := fixture(t)
+	a.target = "this computer"
+	rel := "user/model.json"
+	a.plan = map[string][3]any{rel: {"model", "model", M{"current_text": nil, "proposed_text": "{}"}}}
+	a.scanID = 2
+	body := M{"target": "other", "setup": true, "scan_id": a.scanID, "rels": []string{rel}}
+	if _, err := a.Request("/api/apply", string(encode(body))); err == nil {
+		t.Fatal("saved to a different target")
+	}
+	body["target"] = a.target
+	a.scanID++
+	if _, err := a.Request("/api/apply", string(encode(body))); err == nil {
+		t.Fatal("saved recommendations from a different scan")
+	}
+	body["scan_id"] = a.scanID
+	r := call(t, a, "apply", body)
+	edited := `{"preset":"custom"}`
+	if _, err := writeConfigs(a.settings, M{rel: edited}); err != nil {
+		t.Fatal(err)
+	}
+	restore := M{"setup": true, "snapshot_id": r["snapshot_id"]}
+	if _, err := a.Request("/api/restore", string(encode(restore))); err == nil {
+		t.Fatal("allowed automatic undo over a later edit")
+	}
+	if files, err := configs(a.settings); err != nil || files[rel] != edited {
+		t.Fatal("failed to preserve edit", err)
+	}
+}
+
 func TestValidation(t *testing.T) {
 	a := fixture(t)
 	for _, b := range []M{{"theme": "bad"}, {"access": "ssh", "ssh_target": "-x"}, {"access": "ssh", "ssh_target": "u@host", "remote_python": "python; ls"}, {"lmstudio_url": "file:///tmp"}} {

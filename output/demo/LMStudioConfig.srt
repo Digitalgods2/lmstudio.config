@@ -1,0 +1,39 @@
+1
+00:00:00,460 --> 00:00:03,140
+Which local AI model should you use?
+
+2
+00:00:03,840 --> 00:00:06,270
+With lmstudio.config,
+
+3
+00:00:06,370 --> 00:00:08,320
+compare them on your own hardware.
+
+4
+00:00:09,230 --> 00:00:11,840
+We hid three codes in a massive document.
+
+5
+00:00:12,330 --> 00:00:14,180
+Both models found all three.
+
+6
+00:00:15,120 --> 00:00:18,480
+In a separate test, Qwen wrote four times faster.
+
+7
+00:00:19,780 --> 00:00:21,360
+But on the coding test?
+
+8
+00:00:21,550 --> 00:00:23,980
+Muse Glimmer got all eight questions right.
+
+9
+00:00:25,340 --> 00:00:26,720
+Pick your task.
+
+10
+00:00:27,020 --> 00:00:28,800
+Find your model.

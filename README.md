@@ -6,9 +6,21 @@ lmstudio.config runs as a desktop application for Windows and Mac, or as a local
 
 Before it changes anything, it saves the previous configuration in a local SQLite database. The History page lists every backup, apply and restore, and can put back any earlier state of one file or all of them.
 
+## What's new in 1.1.0
+
+| What you want to do | Where to start |
+|---|---|
+| Configure your library or just one model | [Quick Setup](#quick-setup) backs up and saves eligible changes immediately. Review the before-and-after limits, compare reply speed or undo the setup. |
+| Review every change before saving | [Models](#using-it) starts with no files selected. Search the library, select the files you want and confirm the list. |
+| Compare your settings with a model author's recommendations | [Research](#research) looks up public sources and lets you test selected sampling settings before saving. AI reviews are optional. |
+
+If another scan replaces the recommendations before Quick Setup saves, the app stops. Run Quick Setup again to use the latest scan.
+
+Watch the [30-second preview](output/demo/LMStudioConfig-30s.mp4) or the [full tour](output/full/LMStudioConfig-Full.mp4) with [English captions](output/full/LMStudioConfig-Full.srt). Both videos show the earlier interface. The full tour uses Git LFS.
+
 ## Download and install
 
-Get the newest version from **<https://lmstudioconfig.digitalgods.ai>**. There is no account and no key, and you don't need to install Python on the computer that runs the app.
+Get the newest version from **<https://lmstudioconfig.digitalgods.ai>**. The desktop app includes Python. Quick Setup and local testing need no account or API key. Optional cloud AI reviews require a provider key.
 
 | | Needs | Install |
 |---|---|---|
@@ -17,7 +29,19 @@ Get the newest version from **<https://lmstudioconfig.digitalgods.ai>**. There i
 
 You also need **LM Studio 0.4 or newer**, on this computer or [another one](#lm-studio-on-another-computer-for-example-a-mac-mini-on-your-network).
 
-Then open **Connection** to find LM Studio, and choose **Scan library** on the **Models** tab. On Linux, or if you'd rather use a browser, see [the browser version](#browser-version-requirements).
+Start with **Quick Setup**. If your models are on a different computer, set it up under **Connection** first. On Linux, or if you'd rather use a browser, see [the browser version](#browser-version-requirements).
+
+### Quick Setup
+
+Click **Auto-configure my models** to scan the connected library, back up the files that need changes, save the recommendations and read them back. This button saves immediately. Use **Choose one model** to limit the changes to one file, or **Models → Scan library** to review suggestions manually.
+
+Quick Setup uses the memory budget and limits in Settings. It skips files with warnings, unreliable estimates or insufficient memory. It can increase or reduce the text limit, adjust cache settings, apply your Draft MTP preference and fill in missing sampling defaults from the model file. It runs without cloud research. Reload updated models in LM Studio to use the changes.
+
+**Before and after** shows the change in text capacity and the estimated memory needed at the new limit. A previous **Default** has no known numeric limit, so the chart leaves out the percentage. The memory budget assumes one model running at a time.
+
+**Compare speed** is optional. It loads one model twice using the original and saved configurations, briefly switching the file for each run. Leave that model idle and keep the app open until the test finishes. Both runs use the same built-in prompt. The results include speed, time to the first token and sample replies. One test per setup is a rough comparison. A longer text limit may come with slower replies.
+
+Use **Review last setup** to revisit the last verified save on this connection. The app checks the library again before showing the comparison. **Undo this setup** restores all files from that save after confirmation. If you have since edited a file, use **History** to inspect the backup and choose what to restore.
 
 ### Updates
 
@@ -49,7 +73,7 @@ Free and open source under the [MIT License](LICENSE): use it however you like, 
 | **Back up and apply** | Click **Apply selected**. The current files are saved to the database first; then the new files are written and read back to confirm. |
 | **Restore** | **History** lists every snapshot. Undo a whole apply, restore one file, or roll back to any backup. Restores are recorded too, so they can be undone. |
 | **Benchmark** (optional) | Loads a model with the proposed settings, runs a fixed ~3,000-token prompt, and reports load time, time to first token and tokens per second, then unloads it. This uses LM Studio's Python SDK. The desktop app includes it; the browser version offers to install it and does so only after you confirm. |
-| **Compare before vs after** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
+| **Compare load settings** (optional) | Benchmarks a model with its original settings and with the new ones, and charts generation speed, prompt processing, time to first token, context and memory side by side, so you can keep the new settings or revert with one click. |
 | **Draft MTP** (optional) | For models with multi-token-prediction layers, measures speed with Draft MTP off and on, and lets you turn it on only if it actually helps on your machine. |
 | **Draft models** (optional) | Finds smaller models in your library that can draft tokens for a bigger one (same vocabulary), and measures whether any of them actually speeds it up. |
 | **Testing** (optional) | Runs a suite of tests on the models you pick, in the background: speed, real memory use, prompt reading, long-context recall, parallel requests, tool calling, JSON, instruction following, reasoning, coding and the speed-ups. |
@@ -168,26 +192,26 @@ LM Studio's HTTP API can list and load models, but it can't save a model's defau
 ## Using it
 
 1. **Models → Scan library.** The first scan also backs up every existing config.
-2. Review each model's proposed context, memory bar and list of changes. Click **View current file** or **View proposed file** to see the exact JSON.
-3. Tick the models you want to change (all changed ones are ticked by default) and click **Apply selected**.
+2. Review each model's proposed context and memory estimate. Open **Review proposed changes** for a breakdown. **Memory, settings files and speed tests** includes the exact JSON and the optional benchmarks.
+3. Select the model files you want to change and click **Apply selected**. This starts with no files selected. You can search the library and use **Select all shown**. Confirm the file list before applying.
 4. LM Studio picks up the new defaults the next time each model loads. Models that are already loaded keep their current settings until they're reloaded.
-5. To undo, open **History** and click **Undo this snapshot**, or restore a single file.
+5. To undo, open **History** and click **Undo change**, or restore a single file.
 
 **Benchmark** loads a second copy of the model while it runs, so make sure there's room for it next to anything already loaded.
 
-The **Speed summary** at the top of the Models page shows each model's newest measured generation speed at its current settings, what Draft MTP and draft models did for it, and the next thing worth trying. Click a model's name to jump to its card.
+Open **Library speed summary** on the Models page to see the latest generation speeds, what Draft MTP and draft models did for it, and the next thing worth trying. Click a model's name to jump to its card.
 
-Hover over any button, option or field to see what it does.
+Use **Research settings** to compare the model’s published sampling defaults against your own settings.
 
 ### Background tasks and progress
 
-Benchmarks, comparisons and test runs run in the background, one at a time. A panel at the bottom right shows each task's current step, a progress bar, the time so far and the time left, and has a **Stop** button. The browser tab's title shows the percentage too. You can switch tabs, minimize the window, or close the browser page and come back: the task keeps running as long as the app stays open (for the browser version, that is the `run.bat` or `run.sh` window), and the computer running the app is kept awake meanwhile.
+Benchmarks, comparisons and tests run in the background, one at a time. Open **Tasks running** in the navigation area for details, estimated time and a **Stop** button. **Recent tasks** lets you revisit completed work. You can switch tabs or minimize the window. Keep the app running until the job finishes. For the browser version, keep the `run.bat` or `run.sh` window open.
 
 **Stop** unloads the test copy of the model at once, puts back any settings file the task had swapped, and keeps every result finished so far. If the app is closed in the middle of a task that had swapped a settings file, the next scan puts that file back and records it in History. Applying or restoring settings waits until no task is running.
 
 ### Testing
 
-Open **Testing**, pick a preset (or tick tests yourself), pick models and click **Run tests**. Each test shows a time estimate for the models you picked, based on their measured speed; longer runs get a clear warning. The models are tested one at a time: each is loaded as a test copy next to whatever you already have loaded, then unloaded. Models you loaded yourself are left alone, and LM Studio refuses any load that won't fit in memory, in which case those tests are skipped with the reason.
+Open **Testing**, choose a plan or expand **Customize tests**, pick models and click **Run tests**. The first visit starts on **Quick**. Each test shows a time estimate for the models you picked, based on their measured speed; longer runs get a clear warning. The models are tested one at a time: each is loaded as a test copy next to whatever you already have loaded, then unloaded. Models you loaded yourself are left alone, and LM Studio refuses any load that won't fit in memory, in which case those tests are skipped with the reason.
 
 | Test | What it measures | Preset |
 |---|---|---|
@@ -231,7 +255,7 @@ For speed, wait time and memory, differences under 5% count as close. For questi
 
 ### Before vs after
 
-Every model the app has changed gets a **Compare before vs after** button. It:
+Every model the app has changed gets a **Compare load settings** button. It:
 
 1. Saves a safety copy of the model's live settings file to History.
 2. Writes the original settings (from the snapshot that changed them), loads the model, and runs two test prompts: a ~3,000-token summary and a short coding task.
@@ -248,7 +272,7 @@ Some models ship small extra layers that draft several tokens at once, which the
 
 - **Benchmark MTP** loads the model twice at 8K context (MTP off, then on), runs the same two prompts, and reports the speed change and how many drafted tokens were accepted.
 - MTP is recommended only if LM Studio actually produced draft tokens *and* generation got at least 5% faster.
-- **Use MTP** adds `llm.load.speculativeDecoding.draftMtp` to the proposed settings and re-sizes the context, because the MTP layers keep their own KV cache. Nothing is written until you click **Apply selected**.
+- **Use MTP** adds `llm.load.speculativeDecoding.draftMtp` to the proposed settings and re-sizes the context, because the MTP layers keep their own KV cache. Apply the proposal in **Models** or run **Quick Setup** to save it.
 
 For example, on an M5 Pro Mac mini, a Qwen 4 35B-A3B GGUF ran 8% faster with MTP (43% of drafts accepted), while Inkling 2 Mini (MLX) produced no draft tokens at all, so MTP did nothing for it on that runtime.
 
@@ -277,6 +301,26 @@ Draft models help most when the big model is dense and slow per token. For examp
 | Check for updates | Automatically | Desktop app only: ask the website for a newer version when the app opens and once a day, or **Only when I ask**. |
 | Theme | System | Picker in the top-right corner: System (follows your OS), Light, Dark, Charcoal or Midnight. Remembered between runs. |
 
+## Research
+
+Scan your library, then choose **Research settings** on a model card. Open **Lookup options** to review the public Hugging Face repository name before selecting **Find settings**. The app guesses it from the model folder. For private or renamed folders, enter a public equivalent or skip the lookup. **Research all models** displays the list before sending, with a maximum of 500 variants per job.
+
+- **Sources only** retrieves public evidence without a key. Quick depth reads the generation config and README. Standard depth also follows one explicit base model. Deep adds the latest llama.cpp and MLX LM releases from GitHub.
+- **Local AI** asks an installed model through the configured LM Studio server. This can load the research model. Use a server that accepts requests without a token.
+- **Cloud AI** accepts OpenAI, Gemini, Anthropic, OpenRouter or an HTTPS OpenAI-compatible base URL. Enter the provider model ID and a key for this run. The request limit counts variant reviews, not dollars. Deep OpenAI reviews can also incur a web search fee.
+- **Local and cloud AI** asks both models independently. If either review fails, the report keeps available evidence and a warning.
+
+The app queries LM Studio for reasoning choices. AI reviews receive repository IDs, public document excerpts, file format and weight size, workload, reported reasoning options and the editable hardware description. Clear the hardware field to omit it. Model weights, config files and chat history stay on your machine. The app does not save API keys.
+
+The last ten successful reports per variant are available offline in `research.db` in the app data folder. Optional refresh checks previously researched repositories on manual scans after 14 days or a weight size change. It runs without AI. Failed lookups leave cached reports intact.
+
+1. **Review the settings.** Each row compares your current value with a published value. **Default** means there is no per-model override for that field. LM Studio may already use the published value. Checkboxes select changes for review. **Saved** means the setting on disk matches the published value.
+2. **Check the evidence.** The app can apply temperature, positive Top K and Top P from the first available generation file. It leaves conflicting suggestions and reports older than 14 days unchecked. Expand **Sources and details** for model card examples, other values and source links. AI reviews are for reference only.
+3. **Compare settings.** A test copy loads twice with the same proposed load settings and built-in prompt. Each run generates up to 256 tokens. Higher generation speed and a shorter wait for the first token are better. Differences under 3% appear neutral. A single comparison can vary and does not grade answer quality. Expand **Compare replies and test details** to read the two samples.
+4. **Decide whether to save.** Choose **Save settings** to back up and write the reviewed fields, or **Keep current settings** to leave your model unchanged. You can also choose **Save without testing**. After a verified save, reload the model in LM Studio. To undo, use the numbered snapshot in **History**.
+
+The latest completed comparison and sample replies stay with each local research report, even if you keep the current model settings. **Simple reports** links back to the latest comparison for each matching model file on this computer or the selected remote host. Research results are separate from the cross-model test rankings.
+
 ## Security
 
 **Both versions**
@@ -304,7 +348,7 @@ Draft models help most when the big model is dense and slow per token. For examp
 - **Parallel sessions.** LM Studio can run several requests per model at once (4 by default). The budget is sized for one session using the full context; if several long agent sessions hit the same model at the same time, lower the budget or the context cap.
 - **Unusual architectures** (for example looped-layer models) are estimated conservatively and marked *low confidence* in the UI.
 - **Variants that aren't selected are loaded by file name.** When a model has several variants (for example 4-bit and 8-bit), `lms load` only loads the one selected in **My Models**, so the app loads the others by their file or folder name through the SDK. Their Draft MTP test switches MTP in the variant's settings file for the test (backed up first, put back afterwards). Draft-model tests still need the selected variant. The app doesn't change which variant is selected; when another variant measures at least 5% faster, the speed summary tells you so you can select it in LM Studio.
-- **Benchmark loads at the proposed context.** For a GGUF model that means reserving the full KV cache, so LM Studio may refuse the load if other models are using the memory. The MTP, draft-model and before/after tests use an 8K test context instead.
+- **Benchmark loads at the proposed context.** For a GGUF model that means reserving the full KV cache, so LM Studio may refuse the load if other models are using the memory. The MTP, draft-model and **Compare load settings** tests on the Models tab use an 8K test context. Quick Setup uses each configuration’s own context.
 - **Draft MTP** is never turned on automatically: you choose it after benchmarking.
 - **Draft models** are benchmarked for GGUF models only, and the app doesn't set them: you pick one in LM Studio if the benchmark recommends it.
 - **Test results depend on what else is running.** Tests load a second copy of each model next to whatever you have loaded, so speeds are measured under your real conditions. For the cleanest numbers, unload other models in LM Studio first. Memory is measured for the whole computer, so other apps can nudge it.
@@ -343,9 +387,10 @@ This makes a test build in `build/bin`. To make a signed and notarized download 
 ```bash
 go test ./...
 python -m unittest discover -s tests -v
+node --test tests/*.test.cjs
 ```
 
-The Go tests cover the desktop app, including updates that are damaged or incomplete. The Python tests cover the KV-cache maths, the optimizer's decisions, GGUF header parsing, the helper's path-safety checks, apply/restore round trips, the server's security guards, the background task runner, and every quality question's grading rule (a right and a wrong answer for each). They use only the standard library. GitHub Actions runs both sets on Windows and macOS on every push, the Python tests with Python 3.10 and 3.13.
+Go tests cover the desktop app and updater. Python tests cover memory estimates, model files, the optimizer, backup and restore, server safeguards, background jobs, research and grading. GitHub Actions runs both suites on Windows and macOS, with Python 3.10 and 3.13. Run the JavaScript tests locally with Node.js 22 or newer to check Quick Setup, Research and report calculations.
 
 ### Publish a version
 

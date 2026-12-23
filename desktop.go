@@ -52,6 +52,7 @@ type Desktop struct {
 	db       *sql.DB
 	settings M
 	plan     map[string][3]any
+	scanID   int
 	target   string
 	worker   worker
 	updating atomic.Bool
@@ -204,7 +205,7 @@ func (a *Desktop) Request(path, body string) (result M, err error) {
 		return discover(a.settings)
 	case "/api/test":
 		return connection(a.settings), nil
-	case "/api/scan", "/api/backup", "/api/apply", "/api/restore", "/api/mtp":
+	case "/api/research/apply", "/api/scan", "/api/backup", "/api/apply", "/api/restore", "/api/mtp":
 		if a.busy() {
 			return nil, fmt.Errorf("wait for active jobs to finish or stop them first")
 		}
@@ -218,9 +219,9 @@ func (a *Desktop) Request(path, body string) (result M, err error) {
 		return a.change(tid, u.Path, b)
 	case "/api/job":
 		return a.sdk(u.Path, u.Query())
-	case "/api/sdk", "/api/jobs", "/api/job/cancel":
+	case "/api/research/history", "/api/sdk", "/api/jobs", "/api/job/cancel":
 		return a.sdk(u.Path, b)
-	case "/api/tests", "/api/tests/run", "/api/compare", "/api/benchmark", "/api/benchmark/mtp", "/api/benchmark/draft":
+	case "/api/research", "/api/research/trial", "/api/research/preview", "/api/tests", "/api/tests/run", "/api/compare", "/api/benchmark", "/api/benchmark/mtp", "/api/benchmark/draft":
 		if len(a.plan) == 0 {
 			return nil, fmt.Errorf("scan your models first")
 		}

@@ -61,7 +61,7 @@ func (a *Desktop) sdk(path string, args any) (M, error) {
 	}
 	req := M{"path": path, "args": args}
 	switch path {
-	case "/api/tests", "/api/tests/run", "/api/compare", "/api/benchmark", "/api/benchmark/mtp", "/api/benchmark/draft":
+	case "/api/research", "/api/research/trial", "/api/research/preview", "/api/tests", "/api/tests/run", "/api/compare", "/api/benchmark", "/api/benchmark/mtp", "/api/benchmark/draft":
 		req["plan"] = a.plan
 	}
 	if err := json.NewEncoder(w.in).Encode(req); err != nil {

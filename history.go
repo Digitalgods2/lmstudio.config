@@ -125,7 +125,7 @@ func (a *Desktop) machine() (string, error) {
 	return tid, tx.Commit()
 }
 func (a *Desktop) change(tid, path string, b M) (M, error) {
-	if (path == "/api/apply" || path == "/api/mtp") && a.target != tid {
+	if (path == "/api/research/apply" || path == "/api/apply" || path == "/api/mtp") && a.target != tid {
 		return nil, fmt.Errorf("target changed, scan again")
 	}
 	if path == "/api/mtp" {
@@ -175,12 +175,39 @@ func (a *Desktop) change(tid, path string, b M) (M, error) {
 		for _, f := range snap["files"].([]M) {
 			r := str(f["rel"])
 			if str(b["rel"]) == "" || b["rel"] == r {
+				if b["setup"] == true && live[r] != f["after"] && live[r] != f["before"] {
+					return nil, fmt.Errorf("settings changed since Quick Setup. Review the backup in History before restoring")
+				}
 				if live[r] != f["before"] {
 					writes[r] = f["before"]
 				}
 			}
 		}
+	case "/api/research/apply":
+		r := str(b["rel"])
+		v := obj(a.plan[r][2])
+		if v == nil || v["current_text"] != live[r] {
+			return nil, fmt.Errorf("settings changed, scan again")
+		}
+		res, err := a.sdk("/api/research/preview", b)
+		if err != nil {
+			return nil, err
+		}
+		if str(res["text"]) == "" || res["text"] != b["preview"] {
+			return nil, fmt.Errorf("preview changed, review again")
+		}
+		writes[r] = res["text"]
+		note = "Applied reviewed sampling defaults"
 	case "/api/apply":
+		if b["setup"] == true {
+			if b["target"] != tid {
+				return nil, fmt.Errorf("connection changed. Run Quick Setup again")
+			}
+			if b["scan_id"] != float64(a.scanID) {
+				return nil, fmt.Errorf("library was scanned again. Run Quick Setup again")
+			}
+			note = "Quick Setup"
+		}
 		if len(list(b["rels"])) == 0 {
 			return nil, fmt.Errorf("nothing selected")
 		}

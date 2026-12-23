@@ -8,6 +8,10 @@ import sys
 import time
 from urllib.parse import urlparse
 
+from . import optimizer
+from .jobs import InsufficientMemory
+from .transport import TransportError
+
 SDK_REQUIREMENT = "lmstudio>=1.5,<2"
 BENCH_ID = "lmconfig-benchmark"
 # About 3,000 tokens of varied text, so prompt processing speed is measured too.
@@ -96,7 +100,36 @@ def _load_config(variant):
     return out
 
 
-def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job=NOJOB):
+def check_memory(transport, variant, context, text, *, mtp=None, draft=None):
+    """Check the target at load time. LM Studio still decides if the allocation fits."""
+    if not variant or not variant.get("weights_bytes"):
+        return
+    needed = optimizer.config_facts(text, variant, context=context, mtp_override=mtp)["memory_bytes"]
+    if not needed:
+        # Without a known context or cache profile, check the weights alone.
+        needed = variant["weights_bytes"]
+    if draft:
+        needed += next((c["weights_bytes"] for c in variant.get("draft_candidates", [])
+                        if c["model_key"] == draft), 0)
+    try:
+        stats = transport.call("memstat", available=True)
+    except TransportError:
+        return  # Keep LM Studio's own guardrails when the host can't report memory.
+    ram = stats.get("available_bytes")
+    if ram is None:
+        return
+    vram = stats.get("free_vram_bytes", 0)
+    available = ram + vram
+    if needed > available:
+        size = " at %s tokens" % format(context, ",") if context else ""
+        pool = "RAM and GPU memory" if vram else "RAM"
+        raise InsufficientMemory(
+            "Benchmark stopped before loading%s. Estimated need is %.2f GiB, with %.2f GiB of %s available. "
+            "Unload other models, close unused apps, or try a smaller model or context." %
+            (size, needed / optimizer.GIB, available / optimizer.GIB, pool))
+
+
+def benchmark(transport, lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job=NOJOB, prediction=None):
     """Load one model with the proposed settings, time a fixed prompt, unload it.
 
     sdk_id: load this variant by its file/folder name instead of the model key.
@@ -108,6 +141,8 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job
     config = _load_config(variant)
     concrete = variant.get("concrete")
     load_key = sdk_id or model_key
+    job.progress("Checking available memory")
+    check_memory(transport, variant, config.get("contextLength"), variant.get("proposed_text"))
     t0 = time.time()
     with lms.Client(host) as client:
         job.advance("Loading %s with the proposed settings (context %s)" % (
@@ -116,10 +151,11 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job
         load_s = time.time() - t0
         try:
             job.advance("Running a ~3,000-token test prompt")
-            result = model.respond(BENCH_PROMPT, config={"maxTokens": max_tokens, "temperature": 0.7})
+            sampling = {"temperature": 0.7} if prediction is None else prediction
+            result = model.respond(BENCH_PROMPT, config={"maxTokens": max_tokens, **sampling})
             st = result.stats
             info = model.get_info()
-            return {
+            run = {
                 "model_key": model_key, "concrete": concrete, "config": config,
                 "load_seconds": round(load_s, 1),
                 "time_to_first_token_s": st.time_to_first_token_sec,
@@ -128,9 +164,16 @@ def benchmark(lmstudio_url, model_key, variant, max_tokens=256, sdk_id=None, job
                 "stop_reason": st.stop_reason,
                 "loaded_context": getattr(info, "context_length", None),
             }
+            if prediction is not None:
+                # Research compares the replies to the same built-in prompt. No chat history is read.
+                run["sample"] = result.content[:2400]
+            return run
         finally:
-            job.advance("Unloading the test copy")
-            model.unload()
+            try:
+                job.advance("Unloading the test copy")
+            finally:
+                # advance() can raise Cancelled even when the model is still loaded.
+                model.unload()
 
 
 def _api_host(lmstudio_url):
@@ -200,7 +243,7 @@ def speculative_verdict(off, on, name):
             "recommend": recommend, "explanation": why}
 
 
-def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=256, job=NOJOB):
+def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=256, job=NOJOB, variant=None):
     """Load the model twice on the LM Studio machine (Draft MTP off, then on), time the same prompts."""
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
@@ -209,6 +252,8 @@ def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=25
     results = {}
     for label, mtp in (("off", False), ("on", True)):
         transport.call("unload", identifier=BENCH_ID)  # clear any leftover benchmark instance
+        if variant:
+            check_memory(transport, variant, context, variant.get("current_text"), mtp=mtp)
         job.advance("Loading the model with Draft MTP %s" % label)
         transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=mtp)
         try:
@@ -220,7 +265,7 @@ def mtp_benchmark(transport, lmstudio_url, load_key, context=8192, max_tokens=25
     return dict(mtp_verdict(results["off"], results["on"]), runs=results, model_key=load_key, context=context)
 
 
-def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max_tokens=256, job=NOJOB):
+def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max_tokens=256, job=NOJOB, variant=None):
     """Time the model alone, then with each draft model, all with Draft MTP off."""
     if not status()["installed"]:
         raise RuntimeError("The LM Studio SDK isn't installed.")
@@ -229,6 +274,8 @@ def draft_benchmark(transport, lmstudio_url, load_key, drafts, context=8192, max
     runs = {}
     for draft in [None] + list(drafts):
         transport.call("unload", identifier=BENCH_ID)
+        if variant:
+            check_memory(transport, variant, context, variant.get("current_text"), mtp=False, draft=draft)
         job.advance("Loading the model %s" % ("with draft model " + draft if draft else "alone"))
         transport.call("load", model_key=load_key, identifier=BENCH_ID, context=context, mtp=False, draft=draft)
         try:
@@ -269,7 +316,28 @@ def summarize_runs(runs):
             "runs": runs}
 
 
-def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256, sdk_id=None, job=NOJOB):
+def compare_setup(transport, lmstudio_url, load_key, rel, sides, *, sdk_id, job, variant):
+    """Use each file's own context and cache settings. The caller restores the live file."""
+    if not status()["installed"]:
+        raise RuntimeError("Install the LM Studio SDK from Models to test speed.")
+    out = {}
+    for label, text in sides.items():
+        job.advance("Preparing the %s settings" % label)
+        saved = transport.call("write", files={rel: text})["configs"].get(rel)
+        if saved != (text.replace("\r\n", "\n") if text is not None else None):
+            raise RuntimeError("Could not verify the test settings.")
+        time.sleep(CONFIG_SETTLE_S)
+        job.check()
+        run = benchmark(transport, lmstudio_url, load_key, dict(variant, proposed_text=text),
+                        sdk_id=sdk_id, job=job, prediction={})
+        expected = run["config"].get("contextLength")
+        if expected and run.get("loaded_context") and run["loaded_context"] != expected:
+            raise RuntimeError("LM Studio loaded a different context length. Check the model in LM Studio.")
+        out[label] = run
+    return out
+
+
+def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192, max_tokens=256, sdk_id=None, job=NOJOB, variant=None):
     """Benchmark the same model under each config text in `sides` ({label: text or None}).
 
     Each config is written to LM Studio's per-model file in turn and the model is loaded
@@ -283,6 +351,7 @@ def compare_configs(transport, lmstudio_url, load_key, rel, sides, context=8192,
     out = {}
     for label, text in sides.items():
         transport.call("unload", identifier=BENCH_ID)
+        check_memory(transport, variant, context, text)
         job.advance("Writing the '%s' settings and waiting %d s for LM Studio to pick them up" % (label, CONFIG_SETTLE_S))
         transport.call("write", files={rel: text})
         time.sleep(CONFIG_SETTLE_S)  # LM Studio can load the previous file if it loads right after a write

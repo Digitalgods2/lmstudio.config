@@ -14,6 +14,10 @@ from datetime import datetime, timezone
 KEEP_FINISHED = 30  # finished jobs kept in memory for the page to show
 
 
+class InsufficientMemory(RuntimeError):
+    """A benchmark was blocked before loading the model."""
+
+
 class Cancelled(Exception):
     """Raised inside a job when the user stops it."""
 
@@ -121,6 +125,7 @@ class Runner:
         job._cancel.set()
         with self._lock:
             if job.status == "queued":  # never started: drop it now
+                job._fn = None  # release captured inputs, including per-run research credentials
                 job.status, job.finished_at, job.stage = "cancelled", _now(), "Stopped before it started"
         return job
 
@@ -149,7 +154,8 @@ class Runner:
                 else:
                     job.status, job.error = "failed", "%s" % e if isinstance(e, (ValueError, RuntimeError)) else "%s: %s" % (type(e).__name__, e)
                     job.stage = "Failed"
-                    traceback.print_exc()
+                    if not isinstance(e, InsufficientMemory):
+                        traceback.print_exc()
             finally:
                 awake.release()
                 job.finished_at = _now()

@@ -25,7 +25,15 @@ async function loadReports() {
       renderModels();
       notePutBack(scan);
     }
-    reportData = await api("/api/reports");
+    const data = await api("/api/reports");
+    try {
+      const {trials} = await api("/api/research/history", {comparison_target:data.target});
+      data.trials = trials;
+    } catch {
+      // Reports can still show local test results when the research worker is unavailable.
+      data.trialsUnavailable = true;
+    }
+    reportData = data;
   } catch (e) { box.replaceChildren(h("p", { class: "bad-text" }, e.message)); return; }
   renderReports();
 }

@@ -1,0 +1,6 @@
+lmstudio.config | 30-second preview
+The workstation still was made with built-in ImageGen using image-prompt.txt. The interface is rendered from the app's Simple Reports frontend with two shortened model names and replayed local results. The cursor and test graphics are animated illustrations. The music and transition effects were synthesized for this preview.
+
+AI-generated narration via the speech skill CLI, speak --voice onyx --model gpt-4o-mini-tts-2025-12-15 --response-format wav --input-file output/demo/narration.txt --instructions-file output/demo/direction.txt --out output/speech/preview.wav --attempts 1. Final mix plays the narration at 95% speed with adjusted pauses.
+
+Measurements on one setup. Qwen4-35B-A3B-Q4_K_M.gguf and Muse-Glimmer-1.5-30B-MLX-4bit both retrieved 3/3 codes at 256K in separate test inputs. Generation rates 67.10 and 16.62 tokens/s, respectively. Displayed times estimate 500 tokens, excluding loading and prompt processing. Coding exercise totals 7/8 and 8/8. These are individual test results, not general performance guarantees.

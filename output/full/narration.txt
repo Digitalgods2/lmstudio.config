@@ -1,0 +1,57 @@
+How much can your local A I remember? What happens if you give it more memory? And if a change makes things worse, how do you get back?
+
+L M Studio dot config brings your library, settings, tests, and reports together. Let's take a tour.
+
+The Windows app includes the benchmarking tools. There's also a browser edition for Windows, Mac, and Linux. I'll use the Midnight theme.
+
+In Connection, search this computer and your local network. Choose a server. Test connection checks two things. Does the server answer? Can the app read your settings files?
+
+For a second machine, set the server address and configure key based S S H access. You can customize the discovery ports here too.
+
+Scan your library under Models. The first scan backs up existing model settings. Look for alternate versions, the selected download, and any missing files.
+
+See this memory bar? Part of your memory holds the model. Another part tracks the conversation. And the software needs room to run.
+
+Longer conversations can take more space. The app estimates that cost from the model's architecture and, where available, L M Studio's own estimates.
+
+The default budget is seventy percent. Set a fixed amount, cap the conversation length, or allow cache compression when it makes room for more text.
+
+Each proposed change comes with a reason. Compare the context limits, or inspect the actual settings files. Personal choices like your system prompt stay in place.
+
+Let's apply one change in this demo library. I'll select the model and confirm. The app saves the previous settings, writes the file, and checks it. Reload the model to use the new defaults.
+
+Changed your mind? In History, inspect both versions. Restore a single file, or undo an entire group. Even the restore gets its own history entry.
+
+Make a manual backup anytime. If a file changes after your scan, you'll need to scan again before applying.
+
+Benchmark loads a test copy. It measures loading time, the wait for the first word, and writing speed. Leave room for that extra copy.
+
+Compare before and after uses the same prompts and test length. It temporarily swaps the settings file, then puts it back. Review the chart or table before deciding what to keep.
+
+Draft M T P lets some models predict several pieces of an answer at once. Test it off and on. Check how many predictions were accepted before deciding whether to enable it.
+
+Or try a smaller helper. For compatible models, the app matches vocabularies and tests up to three candidates. You select the draft model in L M Studio.
+
+For a broader picture, open Testing. Quick checks writing speed, memory use, following instructions, structured answers, and choosing tools. Those tool calls are simulated.
+
+Standard adds reading speed, reasoning, coding, and long document recall. It also checks how well a model handles one, two, and four requests at once. Generated code gets checked without running it.
+
+Full adds longer documents and both drafting methods. Or build a custom test. Choose your models and exercises, then check the estimated time.
+
+Jobs run one at a time. Keep the app open and switch tabs while you work. You can stop early and keep completed results.
+
+Simple Reports turns the numbers into everyday questions. Which model answers sooner? Which uses less memory? Choose a priority and pick the models you want to compare.
+
+Here's a real example. We hid three codes near the beginning, middle, and end of a very long document. At the two hundred and fifty six K setting, both models found all three.
+
+Switch to writing speed. For a five hundred token reply, that's roughly seven and a half seconds versus thirty, once writing begins. But switch to coding, and the slower model got one more question right.
+
+Select a model for its report card. Review strengths, limitations, and missing tests. You can look up unfamiliar terms, print the summary, or save a P D F.
+
+Advanced Reports keeps all seventeen views. Sort the leaderboard. Check how much memory a model actually used. Or look for a combination of speed and accuracy that suits your work.
+
+For automation, adjust how much tool use, recall, speed, and formatting matter to you. Compare different versions, follow performance over time, or export the numbers to a spreadsheet.
+
+Start with a scan. Make one change you can undo. Then test it against the work you actually do.
+
+L M Studio dot config. Pick your task. Find your model.

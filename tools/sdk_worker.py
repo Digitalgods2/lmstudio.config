@@ -12,7 +12,8 @@ from lmconfig import server
 def run():
     import lmstudio
     app = server.App(sys.argv[1])
-    allowed = {"/api/jobs", "/api/job", "/api/job/cancel", "/api/sdk", "/api/tests",
+    allowed = {"/api/research", "/api/research/trial", "/api/research/history", "/api/research/preview",
+               "/api/jobs", "/api/job", "/api/job/cancel", "/api/sdk", "/api/tests",
                "/api/tests/run", "/api/compare", "/api/benchmark", "/api/benchmark/mtp",
                "/api/benchmark/draft"}
     for line in sys.stdin:
